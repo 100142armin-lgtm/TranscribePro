@@ -41,7 +41,7 @@ jobs:
             '**Live two-way call audio has not been tested on a Mac.**' \
             'The DMG uses ad hoc signing and is intended for local testing.' >> "$GITHUB_STEP_SUMMARY"
           cp docs/MACOS_PREVIEW.md release/mac-arm64/
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: TranscribePro-mac-arm64-unverified-call-preview
           path: |
