@@ -46,13 +46,18 @@ if (-not (Test-Path $ready) -or (Get-Content -Raw $ready).Trim() -ne $stamp) {
         & "$env:SystemRoot/System32/tar.exe" -xf $makeArchive -C "$cache/make" usr/bin/make.exe
         if ($LASTEXITCODE -ne 0) { throw 'Could not extract GNU Make.' }
     }
-    Copy-Item "$gitBin/msys-2.0.dll", "$gitBin/msys-intl-8.dll", "$gitBin/msys-iconv-2.dll" $makeBin
+    # Do not duplicate msys-2.0.dll into $makeBin: having two MSYS2 roots causes
+    # make.exe to lose /bin/sh or fail cygheap handoff on Windows Server 2025.
+    # Instead, let make.exe resolve the single msys-2.0.dll from $gitBin on PATH.
+    Get-ChildItem -LiteralPath $makeBin -Filter 'msys-*.dll' -ErrorAction SilentlyContinue | Remove-Item -Force
     $previousPath = $env:Path
     Push-Location $build
     try {
         $env:Path = "$gitBin;$makeBin;$toolchain;$previousPath"
         $unixRecipe = & "$gitBin/cygpath.exe" -u $recipe
         $unixSource = & "$gitBin/cygpath.exe" -u $source
+        & "$gitBin/bash.exe" --noprofile --norc -c 'which make && make --version | head -n 2'
+        if ($LASTEXITCODE -ne 0) { throw 'GNU Make verification failed.' }
         & "$gitBin/bash.exe" --noprofile --norc $unixRecipe $unixSource ([Math]::Min(8, [Environment]::ProcessorCount))
         if ($LASTEXITCODE -ne 0) { throw 'Audio-only FFmpeg compilation failed.' }
     } finally {
