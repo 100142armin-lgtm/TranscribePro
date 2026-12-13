@@ -6,7 +6,7 @@ export const APP_VERSION = '1.0.58'
 export const APP_DISPLAY_NAME = 'TranscribePro'
 
 /** GitHub owner/repo used for Releases + Issues links (override with TRANSCRIBEPRO_GITHUB_REPO). */
-export const DEFAULT_GITHUB_REPO = 'Kevinlabs26/TranscribePro'
+export const DEFAULT_GITHUB_REPO = '100142armin-lgtm/TranscribePro'
 
 export function githubRepo(): string {
   // Vite injects only VITE_* at build; keep a single default for BYO open-source links.

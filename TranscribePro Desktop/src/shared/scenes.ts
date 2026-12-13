@@ -45,7 +45,7 @@ export const SCENES: Record<SceneId, SceneProfile> = {
     stream: 'receive',
     settings: {
       subtitle_mode: 'bilingual',
-      vad_silence_duration: 0.8,
+      vad_silence_duration: 1.3,
       tts_mute: false,
       auto_record: true,
     },

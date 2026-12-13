@@ -4,7 +4,7 @@ Thanks for helping improve TranscribePro. The **Desktop BYO** app is the primary
 
 ## Reporting bugs
 
-1. Search [Issues](https://github.com/novainteractiveuk-create/TranscribePro/issues) first.
+1. Search [Issues](https://github.com/100142armin-lgtm/TranscribePro/issues) first.
 2. Include:
    - Windows version
    - App version (About dialog or `package.json`)

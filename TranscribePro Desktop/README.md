@@ -114,7 +114,7 @@ NLLB and Kokoro are **not** shipped. Cloud and Sherpa download paths require net
 
 ## Updates
 
-Default check URL: GitHub Releases API for `novainteractiveuk-create/TranscribePro`.
+Default check URL: GitHub Releases API for `100142armin-lgtm/TranscribePro`.
 
 | Env | Purpose |
 |-----|---------|

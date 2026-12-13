@@ -39,7 +39,7 @@ for _dir in (CONFIG_DIR, LOGS_DIR, RECORDINGS_DIR, MODELS_DIR):
 APP_VERSION = "1.0.58"
 APP_NAME = "TranscribePro"
 # GitHub owner/repo for default update + support links (override with TRANSCRIBEPRO_GITHUB_REPO).
-GITHUB_REPO = (os.getenv("TRANSCRIBEPRO_GITHUB_REPO") or "Kevinlabs26/TranscribePro").strip().strip("/")
+GITHUB_REPO = (os.getenv("TRANSCRIBEPRO_GITHUB_REPO") or "100142armin-lgtm/TranscribePro").strip().strip("/")
 # Update check endpoint. Priority:
 #   1) TRANSCRIBEPRO_UPDATE_URL (full URL)
 #   2) GitHub Releases API for GITHUB_REPO (default for open-source BYO)
@@ -279,7 +279,7 @@ class Settings(BaseSettings):
     auto_record: bool = Field(default=True)
     # 0 = keep forever; N = delete recordings older than N days on list/cleanup
     recordings_retention_days: int = Field(default=0)
-    vad_silence_duration: float = Field(default=0.8)
+    vad_silence_duration: float = Field(default=1.3)
     asr_engine: str = Field(default="custom_openai")
     asr_cloud_glossary_hints: bool = Field(default=False)
     asr_openai_model: str = Field(default="whisper-1")
@@ -289,7 +289,7 @@ class Settings(BaseSettings):
     asr_local_device: str = Field(default="cpu")
     asr_local_compute_type: str = Field(default="int8")
     # Energy detection is the public-release default; Silero remains opt-in.
-    vad_engine: str = Field(default="energy")
+    vad_engine: str = Field(default="silero")
     # Real-time draft captions while speaking (streaming zipformer tap).
     # Final transcript lines always come from the high-accuracy segment path.
     asr_live_captions: bool = Field(default=False)

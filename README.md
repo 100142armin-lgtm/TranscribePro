@@ -2,7 +2,7 @@
 
 Open-source Windows app for real-time transcription and translation from your microphone or system audio. Use your own API provider or run speech recognition and translation locally with faster-whisper and Ollama.
 
-**[Windows x64 releases](https://github.com/Kevinlabs26/TranscribePro/releases)** · [Desktop documentation](TranscribePro%20Desktop/README.md)
+**[Windows x64 releases](https://github.com/100142armin-lgtm/TranscribePro/releases)** · [Desktop documentation](TranscribePro%20Desktop/README.md)
 
 To install on Windows, download the `TranscribePro-Setup-<version>.exe` file from the latest release and run it.
 

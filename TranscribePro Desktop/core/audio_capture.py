@@ -702,8 +702,9 @@ class AudioPlayback:
     @staticmethod
     def _is_cable_playback(name):
         # shortcut: recognize VB-CABLE's Windows names, add other drivers once their endpoint pairs are verified.
-        name = name.casefold()
-        return name.startswith(("cable input (", "cable in 16ch (")) and "vb-audio virtual c" in name
+        from core.receive_playback import is_virtual_cable_output_name
+
+        return is_virtual_cable_output_name(name, False)
 
     @staticmethod
     def _preferred_cable(devices):

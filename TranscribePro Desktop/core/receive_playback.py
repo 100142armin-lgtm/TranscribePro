@@ -10,7 +10,10 @@ def is_virtual_cable_output_name(name: str, mac_audio: bool) -> bool:
     normalized = str(name or "").casefold()
     if mac_audio:
         return normalized.startswith("blackhole ")
-    return normalized.startswith(("cable input (", "cable in 16ch (")) and "vb-audio virtual" in normalized
+    if normalized.startswith(("cable input (", "cable in 16ch (")) and "vb-audio virtual" in normalized:
+        return True
+    # SteelSeries Sonar Aux is an isolated virtual playback endpoint (paired with "Sonar - Stream").
+    return normalized.startswith("steelseries sonar - aux")
 
 
 def list_receive_output_devices(sd_mod, mac_audio: bool, device_cls):

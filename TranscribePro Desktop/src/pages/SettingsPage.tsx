@@ -1437,7 +1437,7 @@ export const SettingsPage: React.FC<SettingsPageProps> = () => {
             <label className="srow">
               <span className="slabel">{t('settings.audio.vad_engine', 'VAD engine')}</span>
               <select
-                value={settings.vad_engine || 'energy'}
+                value={settings.vad_engine || 'silero'}
                 onChange={(e) => update('vad_engine', e.target.value)}
               >
                 <option value="auto">{t('settings.audio.vad_auto', 'Auto — neural Silero with fallback')}</option>
@@ -1455,9 +1455,9 @@ export const SettingsPage: React.FC<SettingsPageProps> = () => {
             <label className="srow">
               <span className="slabel">{t('settings.general.vad_duration', 'VAD silence duration')}</span>
               <div className="srow-input-group">
-                <input type="range" min={0.2} max={3} step={0.1} value={settings.vad_silence_duration ?? 0.8}
+                <input type="range" min={0.2} max={3} step={0.1} value={settings.vad_silence_duration ?? 1.3}
                   onChange={(e) => update('vad_silence_duration', parseFloat(e.target.value))} />
-                <span className="srow-value">{settings.vad_silence_duration ?? 0.8}s</span>
+                <span className="srow-value">{settings.vad_silence_duration ?? 1.3}s</span>
               </div>
             </label>
             </SettingsSection>

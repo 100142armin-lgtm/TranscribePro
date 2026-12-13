@@ -76,5 +76,5 @@ nsis:
 # Fork releases override owner/repo in the release workflow.
 publish:
   provider: github
-  owner: Kevinlabs26
+  owner: 100142armin-lgtm
   repo: TranscribePro
