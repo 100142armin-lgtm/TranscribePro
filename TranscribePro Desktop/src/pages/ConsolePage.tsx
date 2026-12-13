@@ -27,6 +27,7 @@ import { PhraseDrawer } from '../features/phrases/PhraseDrawer'
 import { classifyError, isRecoveredByTranslation } from '../shared/errorMap'
 import { countRealSubtitles, resolveResumeActionMode, type ResumableSession } from '../shared/sessionResume'
 import { shouldWarnReceiveLoopback } from '../shared/receivePlayback'
+import { canUseSendLocalMonitor, shouldWarnSonarMicInput } from '../shared/virtualAudio'
 import { shouldSubmitTypedSpeechKey } from '../shared/typedSpeechKey'
 
 interface ConsolePageProps {
@@ -609,6 +610,10 @@ export const ConsolePage: React.FC<ConsolePageProps> = ({
     && (virtualCableDetected === false || ((sendStatus.running || sendStatus.text_only) && speechOutput?.virtual_cable_unavailable))
     ? macAudio ? t('console.output_blackhole_missing') : t('console.output_virtual_missing')
     : ''
+  const sonarMicWarning = streamType === 'send' && shouldWarnSonarMicInput(macAudio, inputDevice, sendDevices)
+    ? t('console.sonar_mic_warning', 'SteelSeries Sonar Microphone detected. Select your physical microphone directly to avoid noise-gate cutoffs on long sentences.')
+    : ''
+  const localMonitorAllowed = canUseSendLocalMonitor(macAudio, outputDevice, outputDevices)
   const receiveLoopbackWarn = shouldWarnReceiveLoopback({
     macAudio,
     receiveTtsEnabled,
@@ -1152,7 +1157,7 @@ export const ConsolePage: React.FC<ConsolePageProps> = ({
                 className="ctrl-select ctrl-select--compact"
                 aria-label={t('console.send_monitor_label', 'Local monitor')}
                 value={sendMonitorMode}
-                disabled={!routesReady || (!macAudio && outputDevice !== 'vb-cable' && outputDevice !== 'default')}
+                disabled={!routesReady || !localMonitorAllowed}
                 onChange={(e) => {
                   const nextMode = e.target.value as SendMonitorMode
                   setSendMonitorMode(nextMode)
@@ -1188,6 +1193,9 @@ export const ConsolePage: React.FC<ConsolePageProps> = ({
         )}
         {streamType === 'send' && cableWarning && (
           <p className="ctrl-output-warning" role="status">{cableWarning}</p>
+        )}
+        {streamType === 'send' && sonarMicWarning && (
+          <p className="ctrl-output-warning" role="status">{sonarMicWarning}</p>
         )}
         <button
           type="button"

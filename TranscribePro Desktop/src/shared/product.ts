@@ -2,7 +2,7 @@
  * Product / distribution constants shared by UI (About, Support, updates copy).
  * Override at build/runtime via env where noted in config.py / electron main.
  */
-export const APP_VERSION = '1.0.58'
+export const APP_VERSION = '1.0.59'
 export const APP_DISPLAY_NAME = 'TranscribePro'
 
 /** GitHub owner/repo used for Releases + Issues links (override with TRANSCRIBEPRO_GITHUB_REPO). */

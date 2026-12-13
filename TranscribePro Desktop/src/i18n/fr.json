@@ -1327,5 +1327,6 @@
   "console.output_unmute": "Réactiver la sortie vocale",
   "console.output_muted_short": "Muet",
   "phrases.regenerate_audio": "Régénérer la voix",
-  "settings.model_type_live": "Traduction vocale temps réel"
+  "settings.model_type_live": "Traduction vocale temps réel",
+  "console.sonar_mic_warning": "Microphone SteelSeries Sonar détecté. Sélectionnez directement votre microphone physique pour éviter les coupures sur les phrases longues."
 }

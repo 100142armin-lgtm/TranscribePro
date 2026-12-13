@@ -1327,5 +1327,6 @@
   "console.output_unmute": "取消静音",
   "console.output_muted_short": "静音",
   "phrases.regenerate_audio": "重新生成语音",
-  "settings.model_type_live": "实时语音翻译"
+  "settings.model_type_live": "实时语音翻译",
+  "console.sonar_mic_warning": "检测到 SteelSeries Sonar 虚拟麦克风。建议直接选择真实物理麦克风（勿选默认麦克风或 Sonar 麦克风），避免噪声门切断长句。"
 }

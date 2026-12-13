@@ -5,7 +5,7 @@ in Settings → API, or use local engines. Account sign-in, subscriptions, check
 donation links and app-managed minute balances are removed from this release.
 Provider API usage is subject to the user's own provider account.
 
-Current version: **1.0.58**. Read the authoritative value from `package.json`,
+Current version: **1.0.59**. Read the authoritative value from `package.json`,
 `config.py` (`APP_VERSION`) and `src/shared/product.ts`; all three must match.
 Upload the installer, `latest.yml`, `.exe.blockmap` and `SHA256SUMS.txt` together.
 Run `.runtime\python314\python.exe -I scripts/verify-test-package.py release/<version>-byo` with the prepared

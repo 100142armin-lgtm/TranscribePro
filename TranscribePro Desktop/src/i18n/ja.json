@@ -1327,5 +1327,6 @@
   "console.output_unmute": "ミュート解除",
   "console.output_muted_short": "消音",
   "phrases.regenerate_audio": "音声を再生成",
-  "settings.model_type_live": "リアルタイム音声翻訳"
+  "settings.model_type_live": "リアルタイム音声翻訳",
+  "console.sonar_mic_warning": "SteelSeries Sonar マイクが検出されました。長い発話がノイズゲートで途切れないよう、物理マイクを直接選択してください。"
 }

@@ -1327,5 +1327,6 @@
   "console.output_unmute": "Unmute voice output",
   "console.output_muted_short": "Muted",
   "phrases.regenerate_audio": "Regenerate voice",
-  "settings.model_type_live": "Realtime speech"
+  "settings.model_type_live": "Realtime speech",
+  "console.sonar_mic_warning": "SteelSeries Sonar Microphone detected. Select your physical microphone directly to avoid noise-gate cutoffs on long sentences."
 }

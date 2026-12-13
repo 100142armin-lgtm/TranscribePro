@@ -1327,5 +1327,6 @@
   "console.output_unmute": "Reactivar salida de voz",
   "console.output_muted_short": "Silencio",
   "phrases.regenerate_audio": "Regenerar voz",
-  "settings.model_type_live": "Traducción de voz en tiempo real"
+  "settings.model_type_live": "Traducción de voz en tiempo real",
+  "console.sonar_mic_warning": "Se detectó SteelSeries Sonar Microphone. Seleccione su micrófono físico directamente para evitar cortes en frases largas."
 }

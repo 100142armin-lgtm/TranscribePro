@@ -1327,5 +1327,6 @@
   "console.output_unmute": "음소거 해제",
   "console.output_muted_short": "음소거",
   "phrases.regenerate_audio": "음성 다시 생성",
-  "settings.model_type_live": "실시간 음성 번역"
+  "settings.model_type_live": "실시간 음성 번역",
+  "console.sonar_mic_warning": "SteelSeries Sonar 마이크가 감지되었습니다. 긴 문장이 노이즈 게이트로 끊기지 않도록 실제 물리 마이크를 직접 선택하세요."
 }
