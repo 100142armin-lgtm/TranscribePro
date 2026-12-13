@@ -4,7 +4,7 @@
 soundcard>=0.4.2
 sounddevice>=0.4.6
 numpy>=1.24.0
-soundfile>=0.12.1
+soundfile>=0.14.0
 
 # Speech and networking
 edge-tts>=7.3.1
