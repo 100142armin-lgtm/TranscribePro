@@ -30,7 +30,7 @@ keyring>=24.0.0
 faster-whisper>=1.0.0
 
 # Chinese script normalization: product default `zh` = Simplified (简体)
-zhconv>=1.4.2
+zhconv>=1.4.3
 
 # Neural speaker embeddings (optional; falls back to acoustic clustering)
 # Models download on first use into DATA_DIR/models/speaker/
