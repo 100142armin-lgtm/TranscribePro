@@ -41,7 +41,7 @@ def redact_text(value: str) -> str:
     value = re.sub(r"(?i)\bbearer\s+[^\s,;\"']+", "Bearer ***REDACTED***", value)
     value = _REDACT_INLINE.sub(r"\g<1>***REDACTED***", value)
     value = re.sub(
-        r"\b(?:(?:sk-|gsk_)[A-Za-z0-9_-]{12,}|AIza[0-9A-Za-z_-]{20,}|ghp_[A-Za-z0-9]{20,})",
+        r"\b(?:(?:sk-|gsk_|csk-|xai-)[A-Za-z0-9_-]{12,}|AIza[0-9A-Za-z_-]{20,}|(?:ghp|gho|ghu|ghs)_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,})",
         "***REDACTED***",
         value,
     )

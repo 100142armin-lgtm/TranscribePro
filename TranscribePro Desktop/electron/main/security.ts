@@ -37,6 +37,17 @@ export function isSafeLocalDirectoryPath(targetPath: string): boolean {
   return path.isAbsolute(trimmedPath)
 }
 
+/** Return true only when targetPath resolves to baseDir or a descendant inside baseDir. */
+export function isPathInsideDirectory(targetPath: string, baseDir: string): boolean {
+  if (!isSafeLocalDirectoryPath(targetPath) || !isSafeLocalDirectoryPath(baseDir)) return false
+  const resolvedBase = path.resolve(baseDir)
+  const resolvedTarget = path.resolve(targetPath)
+  const baseCmp = process.platform === 'win32' ? resolvedBase.toLowerCase() : resolvedBase
+  const targetCmp = process.platform === 'win32' ? resolvedTarget.toLowerCase() : resolvedTarget
+  const rel = path.relative(baseCmp, targetCmp)
+  return rel === '' || (!rel.startsWith('..') && !path.isAbsolute(rel))
+}
+
 export function isProjectDaemonProcess(process: unknown, pythonExe: string): boolean {
   if (!process || typeof process !== 'object' || !path.isAbsolute(pythonExe)) return false
   const info = process as { ExecutablePath?: unknown; CommandLine?: unknown }

@@ -12,6 +12,14 @@ export default defineConfig(() => {
         apply: 'serve',
         transformIndexHtml: html => html.replace("script-src 'self';", "script-src 'self' 'unsafe-inline';"),
       },
+      {
+        name: 'production-csp',
+        apply: 'build',
+        transformIndexHtml: html => html.replace(
+          ' http://localhost:5175 ws://localhost:5175 ws://localhost:5173 http://localhost:5173',
+          '',
+        ),
+      },
       react(),
       electron([
         {

@@ -31,22 +31,20 @@ _DOWNLOAD_TIMEOUT = (30, 60)
 
 
 def _download_with_timeout(url: str, dest: str) -> None:
-    """Stream ``url`` to ``dest`` with explicit network timeouts.
+    """Stream ``url`` to ``dest`` over HTTPS with explicit per-socket timeouts.
 
     ``urllib.request.urlretrieve`` has no timeout parameter and a stalled
-    server can pin the whole daemon for minutes; we wrap the connection
-    with a (connect, read) timeout pair and stream the body in chunks so
-    that ``socket.timeout`` is re-raised promptly between reads.
+    server can pin the whole daemon for minutes; we pass an explicit timeout
+    directly to ``urlopen`` (without mutating global socket defaults) and
+    verify the final post-redirect URL remains HTTPS.
     """
-    if not isinstance(url, str) or not url.startswith(("https://", "http://")):
+    if not isinstance(url, str) or not url.startswith("https://"):
         raise ValueError(f"Unsupported model download URL scheme: {str(url)[:32]!r}")
-    # ``socket`` default timeout is unlimited; we set it locally instead
-    # of touching the global default so concurrent unrelated sockets are
-    # not affected.
-    prev_timeout = socket.getdefaulttimeout()
-    socket.setdefaulttimeout(_DOWNLOAD_TIMEOUT[1])
     try:
         with urllib.request.urlopen(url, timeout=_DOWNLOAD_TIMEOUT[0]) as resp:
+            final_url = resp.geturl() if hasattr(resp, "geturl") else url
+            if isinstance(final_url, str) and not final_url.startswith("https://"):
+                raise ValueError(f"Refusing non-HTTPS redirect target: {final_url[:32]!r}")
             with open(dest, "wb") as out:
                 while True:
                     chunk = resp.read(64 * 1024)
@@ -66,8 +64,6 @@ def _download_with_timeout(url: str, dest: str) -> None:
                 f"download timed out: {exc.reason}"
             ) from exc
         raise
-    finally:
-        socket.setdefaulttimeout(prev_timeout)
 
 
 def _safe_extract(tf: tarfile.TarFile, dest: Path) -> None:

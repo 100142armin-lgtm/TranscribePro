@@ -10,6 +10,7 @@ vi.mock('electron', () => ({
 import { app } from 'electron'
 import {
   isNetworkPath,
+  isPathInsideDirectory,
   isProjectDaemonProcess,
   isSafeExternalUrl,
   isSafeLocalDirectoryPath,
@@ -95,4 +96,14 @@ test('local directory validator requires absolute non-UNC paths without control 
   for (const unsafePath of ['', 'relative/folder', '//host/share', '\\\\host\\share', 'C:\\exports\0bad']) {
     expect(isSafeLocalDirectoryPath(unsafePath)).toBe(false)
   }
+})
+
+test('open-path containment allows only base directory and descendants', () => {
+  const base = path.resolve('app-data-root')
+  expect(isPathInsideDirectory(base, base)).toBe(true)
+  expect(isPathInsideDirectory(path.join(base, 'logs'), base)).toBe(true)
+  expect(isPathInsideDirectory(path.join(base, 'recordings', 'sub'), base)).toBe(true)
+  expect(isPathInsideDirectory(path.resolve('app-data-root-sibling'), base)).toBe(false)
+  expect(isPathInsideDirectory(path.join(base, '..', 'escape'), base)).toBe(false)
+  expect(isPathInsideDirectory('\\\\host\\share', base)).toBe(false)
 })

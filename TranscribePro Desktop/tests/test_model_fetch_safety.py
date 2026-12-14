@@ -89,8 +89,13 @@ def test_safe_extract_allows_clean_archives(monkeypatch, tmp_path):
     assert (dest / "subdir" / "b.txt").read_bytes() == b"B"
 
 
-@pytest.mark.parametrize("bad_url", ["file:///etc/passwd", "ftp://example.com/model.onnx", "javascript:alert(1)"])
-def test_download_with_timeout_rejects_non_http_schemes(monkeypatch, tmp_path, bad_url):
+@pytest.mark.parametrize("bad_url", [
+    "http://example.com/model.onnx",
+    "file:///etc/passwd",
+    "ftp://example.com/model.onnx",
+    "javascript:alert(1)",
+])
+def test_download_with_timeout_rejects_non_https_schemes(monkeypatch, tmp_path, bad_url):
     monkeypatch.setenv("TRANSCRIBEPRO_DATA_DIR", str(tmp_path))
     mf = _import()
     with pytest.raises(ValueError, match="Unsupported model download URL scheme"):

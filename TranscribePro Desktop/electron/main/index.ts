@@ -34,6 +34,7 @@ import {
   attachMainWindowRecovery,
 } from './window-recovery'
 import {
+  isPathInsideDirectory,
   isSafeExternalUrl,
   isSafeLocalDirectoryPath,
   isTrustedWindowSender,
@@ -292,8 +293,8 @@ function setupIPC(): void {
   ipcMain.handle('open-path', async (event, targetPath: string) => {
     if (!isTrustedWindowSender(event)) return { ok: false }
     const raw = String(targetPath || '').trim()
-    if (!isSafeLocalDirectoryPath(raw)) {
-      logger.warn(`openPath blocked unsafe target: ${raw.slice(0, 32)}`)
+    if (!isSafeLocalDirectoryPath(raw) || !isPathInsideDirectory(raw, dataDir)) {
+      logger.warn(`openPath blocked unsafe or out-of-scope target: ${raw.slice(0, 64)}`)
       return { ok: false }
     }
     const resolvedDirectory = path.resolve(raw)

@@ -125,12 +125,14 @@ jobs:
           cat release/mac-arm64/SHA256SUMS-mac-arm64.txt
 
       - name: Write build summary
+        env:
+          PUBLISH_TO_RELEASE: ${{ github.event_name == 'workflow_dispatch' && inputs.publish_to_release || false }}
         run: |
           {
             echo "## macOS Apple Silicon Build ($RELEASE_TAG)"
             echo "- Target: Apple Silicon (arm64), macOS 14+"
             echo "- Signing: Ad-hoc signed; users must run \`xattr -cr /Applications/TranscribePro.app\` on first launch."
-            echo "- Publish to GitHub Release: ${{ github.event_name == 'workflow_dispatch' && inputs.publish_to_release || false }}"
+            echo "- Publish to GitHub Release: $PUBLISH_TO_RELEASE"
           } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Upload macOS build artifact

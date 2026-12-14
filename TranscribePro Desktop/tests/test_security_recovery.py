@@ -135,7 +135,7 @@ def test_model_fetch_uses_timeout(monkeypatch):
     # _download_with_timeout expects a writeable destination.
     dest = Path(os.getcwd()) / ".tp_dl_test"
     try:
-        model_fetch._download_with_timeout("http://example.invalid/x", str(dest))
+        model_fetch._download_with_timeout("https://example.invalid/x", str(dest))
     except Exception:
         pass
     assert "timeout" in captured, "urlopen was not called"
