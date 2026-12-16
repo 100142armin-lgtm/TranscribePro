@@ -1394,5 +1394,12 @@
   "private_mode.switched_cloud_title": "클라우드 모드로 전환됨",
   "private_mode.switched_cloud_msg": "이전 클라우드 API 설정이 자동으로 복원되었습니다.",
   "private_mode.switched_private_title": "프라이빗 모드로 전환됨",
-  "private_mode.switched_private_msg": "100% 로컬 오프라인({model}). 백그라운드에서 GPU 예열 중…"
+  "private_mode.switched_private_msg": "100% 로컬 오프라인({model}). 백그라운드에서 GPU 예열 중…",
+  "startup_privacy.title": "안내",
+  "startup_privacy.message": "내부 회의 시 반드시 프라이빗 모드를 사용해 주세요.",
+  "startup_privacy.status_private": "현재 모드: 🔒 프라이빗 모드(100% 로컬 오프라인)",
+  "startup_privacy.status_cloud": "현재 모드: ☁️ 클라우드 모드(음성 및 텍스트가 클라우드 API로 전송됨)",
+  "startup_privacy.continue_current": "확인(현재 모드 유지)",
+  "startup_privacy.switch_now": "프라이빗 모드로 전환",
+  "startup_privacy.got_it": "확인"
 }

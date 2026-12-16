@@ -1394,5 +1394,12 @@
   "private_mode.switched_cloud_title": "Switched to Cloud Mode",
   "private_mode.switched_cloud_msg": "Your cloud API settings have been restored automatically.",
   "private_mode.switched_private_title": "Switched to Private Mode",
-  "private_mode.switched_private_msg": "100% local & offline ({model}). Warming up GPU in background…"
+  "private_mode.switched_private_msg": "100% local & offline ({model}). Warming up GPU in background…",
+  "startup_privacy.title": "Friendly Reminder",
+  "startup_privacy.message": "For internal meetings, please be sure to use Private Mode.",
+  "startup_privacy.status_private": "Current mode: 🔒 Private Mode (100% local & offline)",
+  "startup_privacy.status_cloud": "Current mode: ☁️ Cloud Mode (audio & text are sent to cloud APIs)",
+  "startup_privacy.continue_current": "Got it (stay in Cloud)",
+  "startup_privacy.switch_now": "Switch to Private Mode",
+  "startup_privacy.got_it": "Got it"
 }

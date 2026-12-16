@@ -1394,5 +1394,12 @@
   "private_mode.switched_cloud_title": "已切回云端模式",
   "private_mode.switched_cloud_msg": "已自动无损还原您的云端 API 配置。",
   "private_mode.switched_private_title": "已秒切私密模式",
-  "private_mode.switched_private_msg": "100% 本机离线（{model}），正在后台静默预热显卡…"
+  "private_mode.switched_private_msg": "100% 本机离线（{model}），正在后台静默预热显卡…",
+  "startup_privacy.title": "温馨提示",
+  "startup_privacy.message": "内部会议，请务必使用私密模式",
+  "startup_privacy.status_private": "当前已处于：🔒 私密模式（100% 本机离线，数据不出网）",
+  "startup_privacy.status_cloud": "当前处于：☁️ 云端模式（语音与文本将通过云端接口处理）",
+  "startup_privacy.continue_current": "我知道了（暂不切换）",
+  "startup_privacy.switch_now": "立即切换私密模式",
+  "startup_privacy.got_it": "我知道了"
 }

@@ -1394,5 +1394,12 @@
   "private_mode.switched_cloud_title": "Passé en mode Cloud",
   "private_mode.switched_cloud_msg": "Vos paramètres API cloud ont été restaurés automatiquement.",
   "private_mode.switched_private_title": "Passé en mode Privé",
-  "private_mode.switched_private_msg": "100 % local et hors ligne ({model}). Préchauffage GPU en arrière-plan…"
+  "private_mode.switched_private_msg": "100 % local et hors ligne ({model}). Préchauffage GPU en arrière-plan…",
+  "startup_privacy.title": "Rappel important",
+  "startup_privacy.message": "Pour les réunions internes, veuillez impérativement utiliser le mode Privé.",
+  "startup_privacy.status_private": "Mode actuel : 🔒 Mode Privé (100 % local et hors ligne)",
+  "startup_privacy.status_cloud": "Mode actuel : ☁️ Mode Cloud (audio et texte traités via API cloud)",
+  "startup_privacy.continue_current": "Compris (rester en mode Cloud)",
+  "startup_privacy.switch_now": "Passer en mode Privé",
+  "startup_privacy.got_it": "Compris"
 }

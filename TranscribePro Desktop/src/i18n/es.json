@@ -1394,5 +1394,12 @@
   "private_mode.switched_cloud_title": "Cambiado a modo Nube",
   "private_mode.switched_cloud_msg": "Tus ajustes de API en la nube se restauraron automáticamente.",
   "private_mode.switched_private_title": "Cambiado a modo Privado",
-  "private_mode.switched_private_msg": "100 % local y sin conexión ({model}). Calentando GPU en segundo plano…"
+  "private_mode.switched_private_msg": "100 % local y sin conexión ({model}). Calentando GPU en segundo plano…",
+  "startup_privacy.title": "Aviso importante",
+  "startup_privacy.message": "Para reuniones internas, utilice siempre el modo Privado.",
+  "startup_privacy.status_private": "Modo actual: 🔒 Modo Privado (100 % local y sin conexión)",
+  "startup_privacy.status_cloud": "Modo actual: ☁️ Modo Nube (el audio y el texto pasan por la API en la nube)",
+  "startup_privacy.continue_current": "Entendido (mantener modo Nube)",
+  "startup_privacy.switch_now": "Cambiar a modo Privado",
+  "startup_privacy.got_it": "Entendido"
 }

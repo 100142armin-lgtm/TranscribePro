@@ -26,6 +26,7 @@ import { GlossaryPage } from './pages/GlossaryPage'
 import { PhrasesPage } from './features/phrases/PhrasesPage'
 import { SettingsPage } from './pages/SettingsPage'
 import { AppUpdateNotice } from './components/AppUpdateNotice'
+import { StartupPrivacyNoticeModal } from './components/StartupPrivacyNoticeModal'
 import { ByoSupportPage } from './pages/ByoSupportPage'
 import { StatsPage } from './pages/StatsPage'
 import { APP_DISPLAY_NAME, APP_VERSION } from './shared/product'
@@ -297,6 +298,10 @@ const AppShell: React.FC = () => {
   const [diagHint, setDiagHint] = useState('')
   const [showSidebarLabels, setShowSidebarLabels] = useState(false)
   const [showOnboarding, setShowOnboarding] = useState(false)
+  const [startupNoticeOpen, setStartupNoticeOpen] = useState(false)
+  const [startupOfflineMode, setStartupOfflineMode] = useState<boolean | null>(null)
+  const [privateSwitchNonce, setPrivateSwitchNonce] = useState(0)
+  const startupNoticeShownRef = useRef(false)
   // Support page for BYO keeps the main chrome (sidebar); settings is full workspace.
   const isSettingsWorkspace = Boolean(matchPath('/settings', location.pathname))
   const { t, setLocale } = useTranslation()
@@ -531,6 +536,11 @@ const AppShell: React.FC = () => {
         const allowed = ['zh', 'en', 'ja', 'ko', 'fr', 'es']
         if (allowed.includes(lang)) setLocale(lang as any)
         setShowSidebarLabels(data.sidebar_show_labels ?? false)
+        setStartupOfflineMode(Boolean(data.offline_mode))
+        if (!startupNoticeShownRef.current) {
+          startupNoticeShownRef.current = true
+          setStartupNoticeOpen(true)
+        }
         // Onboarding flow
         // Show first-run wizard until explicitly completed
         if (!data.tutorial_completed) setShowOnboarding(true)
@@ -687,6 +697,7 @@ const AppShell: React.FC = () => {
     onRetryTranslation: retrySubtitleTranslation,
     subtitleSplitView,
     onToggleSubtitleSplitView: () => setSubtitleSplitView(open => !open),
+    privateSwitchNonce,
   }
 
   return (
@@ -702,7 +713,7 @@ const AppShell: React.FC = () => {
         />}
         <main className={`main-area ${location.pathname === '/' || location.pathname === '/send' ? 'main-area--console' : ''}`}>
           <AppUpdateNotice busy={
-            showOnboarding || streamStatus.receive.running || streamStatus.send.running
+            showOnboarding || startupNoticeOpen || streamStatus.receive.running || streamStatus.send.running
             || ['queued', 'synthesizing', 'playing'].includes(speechOutput?.status || '')
           } />
           {(!connected || daemonHardFail) && (
@@ -752,7 +763,29 @@ const AppShell: React.FC = () => {
           </Routes>
         </main>
       </div>
-      {showOnboarding && <OnboardingFlow onComplete={() => setShowOnboarding(false)} />}
+      {showOnboarding && (
+        <OnboardingFlow
+          onComplete={() => {
+            setShowOnboarding(false)
+            api.getSettings()
+              .then((data) => setStartupOfflineMode(Boolean(data.offline_mode)))
+              .catch(() => {})
+          }}
+        />
+      )}
+      {startupNoticeOpen && !showOnboarding && (
+        <StartupPrivacyNoticeModal
+          open
+          offlineMode={startupOfflineMode}
+          onClose={() => setStartupNoticeOpen(false)}
+          onSwitchPrivate={() => {
+            setStartupNoticeOpen(false)
+            const onConsole = location.pathname === '/' || location.pathname === '/send'
+            if (!onConsole) navigate('/')
+            setPrivateSwitchNonce((n) => n + 1)
+          }}
+        />
+      )}
     </div>
   )
 }

@@ -44,6 +44,7 @@ interface ConsolePageProps {
   subtitleSplitView: boolean
   onToggleSubtitleSplitView: () => void
   speechOutput?: SpeechOutputData | null
+  privateSwitchNonce?: number
 }
 
 const DEFAULT_ROUTES = {
@@ -61,7 +62,7 @@ const TYPED_ERRORS: Record<string, string> = {
 
 export const ConsolePage: React.FC<ConsolePageProps> = ({
   streamType, streamStatus, sendCommand, subtitleEntries, lastSessions, speechOutput, copyProgress,
-  onCopyProgress, onRetryTranslation, subtitleSplitView, onToggleSubtitleSplitView,
+  onCopyProgress, onRetryTranslation, subtitleSplitView, onToggleSubtitleSplitView, privateSwitchNonce = 0,
 }) => {
   const { t } = useTranslation()
   const navigate = useNavigate()
@@ -684,6 +685,13 @@ export const ConsolePage: React.FC<ConsolePageProps> = ({
     routes.receive.target,
     receiveTtsEnabled,
   ])
+
+  const handledPrivateSwitchRef = useRef(0)
+  useEffect(() => {
+    if (!routesReady || privateSwitchNonce <= handledPrivateSwitchRef.current) return
+    handledPrivateSwitchRef.current = privateSwitchNonce
+    void handleQuickModeToggle(true)
+  }, [routesReady, privateSwitchNonce, handleQuickModeToggle])
 
  // entries
   const running = status.running

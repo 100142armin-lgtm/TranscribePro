@@ -1394,5 +1394,12 @@
   "private_mode.switched_cloud_title": "クラウドモードに切り替えました",
   "private_mode.switched_cloud_msg": "以前のクラウドAPI設定を自動復元しました。",
   "private_mode.switched_private_title": "プライベートモードに切り替えました",
-  "private_mode.switched_private_msg": "完全オフライン（{model}）。バックグラウンドでGPUを事前読み込み中…"
+  "private_mode.switched_private_msg": "完全オフライン（{model}）。バックグラウンドでGPUを事前読み込み中…",
+  "startup_privacy.title": "お知らせ",
+  "startup_privacy.message": "社内会議では必ずプライベートモードをご利用ください。",
+  "startup_privacy.status_private": "現在のモード：🔒 プライベートモード（完全オフライン）",
+  "startup_privacy.status_cloud": "現在のモード：☁️ クラウドモード（音声・テキストはクラウドAPIへ送信）",
+  "startup_privacy.continue_current": "確認しました（このまま使用）",
+  "startup_privacy.switch_now": "今すぐプライベートモードに切替",
+  "startup_privacy.got_it": "確認しました"
 }
