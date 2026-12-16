@@ -5,7 +5,7 @@
  * All APIs return type-safe data
  */
 
-import type { AppSettings, HistoryEntry, UsageStats, RecordingInfo, MeetingBrief, InsightRecommendation, InsightType } from '../types'
+import type { AppSettings, HistoryEntry, UsageStats, RecordingInfo, MeetingBrief, InsightRecommendation, InsightType, LocalPrivateStatus, OllamaPullStatus } from '../types'
 // MeetingBrief used by artifact APIs
 import { DAEMON_BASE } from '../shared/constants'
 
@@ -755,6 +755,32 @@ export const api = {
 
   getGoogleTtsUsage: () =>
     request<{ month: string; used: number; limit: number }>('/api/tts/google-usage'),
+
+  getLocalPrivateStatus: () =>
+    request<LocalPrivateStatus>('/api/local/status'),
+
+  pullOllamaModel: (model: string) =>
+    request<OllamaPullStatus>('/api/ollama/pull', {
+      method: 'POST',
+      body: JSON.stringify({ model }),
+    }),
+
+  getOllamaPullStatus: () =>
+    request<OllamaPullStatus>('/api/ollama/pull-status'),
+
+  warmupOllama: (model?: string) =>
+    request<{ ok: boolean; model?: string }>('/api/ollama/warmup', {
+      method: 'POST',
+      timeoutMs: 90_000,
+      body: JSON.stringify(model ? { model } : {}),
+    }),
+
+  prepareOfflineTts: (languages?: string[]) =>
+    request<{ status: string; prepared: string[]; skipped: string[] }>('/api/tts/prepare-offline', {
+      method: 'POST',
+      timeoutMs: 180_000,
+      body: JSON.stringify(languages?.length ? { languages } : {}),
+    }),
 
  /** TTS preview audio */
   ttsPreview: async (text: string, voice?: string, language?: string, engine?: string) => {

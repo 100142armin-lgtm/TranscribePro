@@ -191,6 +191,61 @@ export interface AppSettings {
   [key: string]: any
 }
 
+export interface CuratedLocalModel {
+  id: string
+  label: string
+  size_gb: number
+  min_tier: 'light' | 'standard' | 'high'
+  note: string
+}
+
+export interface LocalHardwareInfo {
+  tier: 'blocked' | 'light' | 'standard' | 'high'
+  can_run_local: boolean
+  block_reasons: string[]
+  ram_gb: number
+  disk_free_gb: number
+  vram_gb: number
+  gpu_name: string
+  has_dedicated_gpu: boolean
+  recommended_ollama_model: string
+  recommended_asr_model: string
+  allowed_models: CuratedLocalModel[]
+}
+
+export interface OllamaPullStatus {
+  active: boolean
+  model: string
+  status: string
+  completed: number
+  total: number
+  percent: number
+  done: boolean
+  error: string
+}
+
+export interface LocalPrivateStatus {
+  hardware: LocalHardwareInfo
+  ollama: {
+    running: boolean
+    models: string[]
+    error: string
+    configured_model: string
+    configured_model_installed: boolean
+  }
+  asr: {
+    available: boolean
+    loaded: boolean
+    model: string
+    cached_models?: string[]
+    device?: string
+    error?: string
+  }
+  pull: OllamaPullStatus
+  offline_mode: boolean
+  ready: boolean
+}
+
 /** Historyentries */
 export interface HistoryEntry {
   id?: number

@@ -2,6 +2,9 @@
 TranscribePro - Backend API & WebSocket daemon
 """
 import asyncio, json, os, re, secrets
+# hf-xet can stall indefinitely at 0 MB behind Windows proxies/VPNs; force reliable HTTP downloads.
+os.environ.setdefault("HF_HUB_DISABLE_XET", "1")
+os.environ.setdefault("HF_HUB_DOWNLOAD_TIMEOUT", "60")
 import httpx
 from contextlib import asynccontextmanager, suppress
 from datetime import datetime
@@ -291,6 +294,10 @@ def set_s(d: dict):
             values["groq_api_key"] = ""
             values["groq_api_keys"] = []
         d = {**d, "provider_profiles": profiles}
+    prev_offline = bool(settings.offline_mode)
+    if "offline_mode" in d and bool(d["offline_mode"]) and not prev_offline:
+        settings.snapshot_cloud_engines()
+        values["cloud_engine_backup"] = dict(settings.cloud_engine_backup)
     values.update({k: v for k, v in d.items() if k in fields})
     try:
         validated = type(settings).model_validate(values)
@@ -300,10 +307,26 @@ def set_s(d: dict):
         validated.migrate_provider_models(import_legacy=False)
     for key in fields:
         setattr(settings, key, getattr(validated, key))
-    # Offline mode pins ASR/MT/TTS to the local stack (whisper + Ollama + SAPI).
+    # Offline / Private mode pins ASR/MT/TTS to the local stack (whisper + Ollama + SAPI)
+    # and restores the saved cloud stack cleanly when toggled back off.
+    if prev_offline and not settings.offline_mode:
+        if settings.restore_cloud_engines(explicit_keys=set(d.keys())):
+            d = {
+                **d,
+                "asr_engine": settings.asr_engine,
+                "mt_engine": settings.mt_engine,
+                "tts_engine": settings.tts_engine,
+                "live_speech_mode": settings.live_speech_mode,
+            }
     if settings.apply_offline_mode_engines():
-        d = {**d, "asr_engine": settings.asr_engine, "mt_engine": settings.mt_engine, "tts_engine": settings.tts_engine}
-    if set(d) & {"api_provider", "openai_base_url", "openai_model", "provider_profiles", "text_provider_profile", "text_model_id", "mt_engine", "ollama_model", "ollama_base_url", "offline_mode"}:
+        d = {
+            **d,
+            "asr_engine": settings.asr_engine,
+            "mt_engine": settings.mt_engine,
+            "tts_engine": settings.tts_engine,
+            "live_speech_mode": settings.live_speech_mode,
+        }
+    if set(d) & {"api_provider", "openai_base_url", "openai_model", "provider_profiles", "text_provider_profile", "text_model_id", "mt_engine", "ollama_model", "ollama_base_url", "offline_mode", "live_speech_mode"}:
         from core.cache import translation_cache
         translation_cache.clear()
     if not save_settings():
@@ -315,6 +338,7 @@ def set_s(d: dict):
         "asr_engine": settings.asr_engine,
         "mt_engine": settings.mt_engine,
         "tts_engine": settings.tts_engine,
+        "live_speech_mode": settings.live_speech_mode,
         "offline_mode": settings.offline_mode,
         **({"provider_profiles": _public_provider_profiles(settings.provider_profiles)} if "provider_profiles" in d else {}),
     }
@@ -361,19 +385,52 @@ async def provider_connectivity():
         })
 
     if settings.mt_engine == "local_ollama":
+        from core.local_readiness import is_ollama_model_installed
+
         base = (settings.ollama_base_url or "http://localhost:11434").rstrip("/")
+        configured_model = (settings.ollama_model or "").strip()
         try:
             base = provider_url(base).rstrip("/")
             async with httpx.AsyncClient(timeout=5.0, trust_env=base.startswith("https://"), follow_redirects=False) as client:
                 response = await client.get(f"{base}/api/tags")
-            ok = response.status_code < 400
-            checks.append({
-                "id": "ollama",
-                "ok": ok,
-                "status_code": response.status_code,
-                "code": None if ok else "ollama",
-                "message": "Ollama reachable" if ok else f"Ollama HTTP {response.status_code}",
-            })
+            if response.status_code >= 400:
+                checks.append({
+                    "id": "ollama",
+                    "ok": False,
+                    "status_code": response.status_code,
+                    "code": "ollama",
+                    "message": f"Ollama HTTP {response.status_code}",
+                })
+            else:
+                installed = []
+                has_models_list = False
+                try:
+                    raw_models = response.json().get("models")
+                    if isinstance(raw_models, list):
+                        has_models_list = True
+                        installed = [
+                            str(item.get("name") or "").strip()
+                            for item in raw_models
+                            if isinstance(item, dict) and str(item.get("name") or "").strip()
+                        ]
+                except Exception:
+                    installed = []
+                # If /api/tags returns a model list, verify the configured model is actually installed.
+                if configured_model and has_models_list:
+                    has_model = is_ollama_model_installed(configured_model, installed)
+                else:
+                    has_model = True
+                checks.append({
+                    "id": "ollama",
+                    "ok": has_model,
+                    "status_code": response.status_code,
+                    "code": None if has_model else "ollama",
+                    "message": (
+                        f"Ollama ready ({configured_model})" if has_model and configured_model else
+                        "Ollama reachable" if has_model else
+                        f"Ollama model '{configured_model}' is not downloaded yet. Open Private Mode to download it."
+                    ),
+                })
         except Exception as exc:
             checks.append({
                 "id": "ollama",
@@ -725,6 +782,128 @@ def asr_prepare():
         return asr_manager.local_status()
     except Exception as exc:
         return JSONResponse(status_code=503, content={"error": redact_text(str(exc))[:500]})
+
+
+@app.get("/api/local/status")
+async def local_private_status():
+    """Return hardware tier, Ollama status/installed models, local ASR status, and pull progress."""
+    from core.asr_engine import asr_manager
+    from core.local_readiness import (
+        fetch_ollama_tags,
+        find_cached_asr_models,
+        is_ollama_model_installed,
+        ollama_pull_manager,
+        probe_hardware,
+    )
+
+    hardware = await asyncio.to_thread(probe_hardware)
+    ollama = await fetch_ollama_tags()
+    asr = {**asr_manager.local_status(), "cached_models": find_cached_asr_models()}
+    configured_model = (settings.ollama_model or "").strip() or hardware.get("recommended_ollama_model") or "gemma2:2b"
+    model_installed = ollama["running"] and is_ollama_model_installed(configured_model, ollama["models"])
+    has_cached_asr = bool(asr.get("cached_models"))
+    ready = bool(
+        hardware["can_run_local"]
+        and ollama["running"]
+        and model_installed
+        and asr.get("available")
+        and has_cached_asr
+    )
+    return {
+        "hardware": hardware,
+        "ollama": {
+            **ollama,
+            "configured_model": configured_model,
+            "configured_model_installed": model_installed,
+        },
+        "asr": asr,
+        "pull": ollama_pull_manager.status(),
+        "offline_mode": bool(settings.offline_mode),
+        "ready": ready,
+    }
+
+
+@app.post("/api/ollama/pull")
+async def ollama_pull_model(d: dict):
+    """Start streaming download of an Ollama model directly from the app (no terminal)."""
+    from core.local_readiness import ollama_pull_manager, probe_hardware
+
+    model = str((d or {}).get("model") or "").strip()
+    if not model:
+        return JSONResponse(status_code=422, content={"error": "Model name is required."})
+    hardware = await asyncio.to_thread(probe_hardware)
+    if not hardware["can_run_local"]:
+        reasons = "; ".join(hardware.get("block_reasons") or [])
+        return JSONResponse(
+            status_code=409,
+            content={"error": f"Local model download locked on this hardware ({reasons}).", "hardware": hardware},
+        )
+    try:
+        state = ollama_pull_manager.start(model)
+    except ValueError as exc:
+        return JSONResponse(status_code=422, content={"error": str(exc)})
+    except RuntimeError as exc:
+        return JSONResponse(status_code=409, content={"error": str(exc)})
+    return state
+
+
+@app.get("/api/ollama/pull-status")
+def ollama_pull_status():
+    """Return live progress for an in-flight Ollama model pull."""
+    from core.local_readiness import ollama_pull_manager
+    return ollama_pull_manager.status()
+
+
+@app.post("/api/ollama/warmup")
+async def ollama_warmup_model(d: dict | None = None):
+    """Pre-load the active Ollama model into GPU VRAM so the first spoken line is fast."""
+    from core.mt_engine_ollama import warmup_ollama_model
+
+    model = str((d or {}).get("model") or settings.ollama_model or "").strip()
+    if not model:
+        return JSONResponse(status_code=422, content={"error": "Model name is required."})
+    result = await warmup_ollama_model(model)
+    if not result.get("ok"):
+        return JSONResponse(status_code=503, content={"error": redact_text(str(result.get("error") or "Warmup failed."))[:300]})
+    return result
+
+
+@app.post("/api/tts/prepare-offline")
+async def prepare_offline_tts(d: dict | None = None):
+    """Pre-download offline Sherpa neural voice pack(s) for active target languages."""
+    from core.tts_engine import (
+        SHERPA_SUPPORTED_LANGUAGES,
+        _ensure_sherpa_tts_bundle_for_language,
+        _normalize_sherpa_lang,
+    )
+
+    raw_langs = (d or {}).get("languages")
+    if isinstance(raw_langs, list) and raw_langs:
+        candidates = [str(item) for item in raw_langs]
+    else:
+        candidates = [settings.last_send_target_lang]
+        if settings.receive_tts_enabled:
+            candidates.append(settings.last_receive_target_lang)
+    prepared: list[str] = []
+    skipped: list[str] = []
+    seen: set[str] = set()
+    for raw in candidates:
+        lang = _normalize_sherpa_lang(raw)
+        if not lang or lang in seen:
+            continue
+        seen.add(lang)
+        if lang not in SHERPA_SUPPORTED_LANGUAGES:
+            skipped.append(lang)
+            continue
+        try:
+            await asyncio.to_thread(_ensure_sherpa_tts_bundle_for_language, lang)
+            prepared.append(lang)
+        except Exception as exc:
+            return JSONResponse(
+                status_code=503,
+                content={"error": redact_text(str(exc))[:300], "prepared": prepared, "failed_language": lang},
+            )
+    return {"status": "ok", "prepared": prepared, "skipped": skipped}
 
 
 @app.post("/api/setup/check")

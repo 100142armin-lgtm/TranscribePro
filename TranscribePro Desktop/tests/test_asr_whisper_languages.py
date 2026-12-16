@@ -24,4 +24,6 @@ def test_every_app_language_normalizes_for_whisper():
     assert _normalize_whisper_language("fil-PH") == "tl"
     assert _normalize_whisper_language("hmn") is None
     assert _normalize_whisper_language("zh-CN") == "zh"
+    assert _normalize_whisper_language("pt-PT") == "pt"
+    assert _normalize_whisper_language("pt-BR") == "pt"
     assert _normalize_whisper_language("uk") == "uk"

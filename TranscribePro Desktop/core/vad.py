@@ -38,7 +38,11 @@ def _norm_engine(value) -> str:
     return v if v in ("auto", "silero", "energy") else "auto"
 
 
-def _try_init_silero(sample_rate: int, min_silence_duration: float):
+def _try_init_silero(
+    sample_rate: int,
+    min_silence_duration: float,
+    max_speech_duration: float = 20.0,
+):
     """Build a sherpa-onnx Silero VAD instance, or return None.
 
     Kept as a module-level function so tests can monkeypatch it.
@@ -67,7 +71,8 @@ def _try_init_silero(sample_rate: int, min_silence_duration: float):
         sv.model = str(model_path)
         for attr, val in (("threshold", 0.5),
                           ("min_silence_duration", float(min_silence_duration)),
-                          ("min_speech_duration", 0.25)):
+                          ("min_speech_duration", 0.25),
+                          ("max_speech_duration", float(max_speech_duration))):
             try:
                 setattr(sv, attr, val)
             except Exception:
@@ -114,7 +119,8 @@ class EnergyBackend:
                 self._buffer.append(data)
                 self._buffered_samples += len(data)
                 self._active_samples += len(data)
-                if self._buffered_samples >= int(o.MAX_SEGMENT_SECONDS * o.sample_rate):
+                max_seg = getattr(o, "max_segment_seconds", o.MAX_SEGMENT_SECONDS)
+                if self._buffered_samples >= int(max_seg * o.sample_rate):
                     self._emit(final=False)
             elif self._is_speaking:
                 self._buffer.append(data)
@@ -163,8 +169,9 @@ class SileroBackend:
     # Silero can occasionally flush a near-zero buffer after a device
     # discontinuity. Sending that buffer to Whisper produces classic silence
     # hallucinations ("...", subtitle credits, etc.). Keep a small absolute
-    # RMS floor as a final guard before a segment reaches ASR.
-    MIN_SEGMENT_RMS = 0.003
+    # RMS floor as a final guard before a segment reaches ASR, low enough
+    # that softer laptop microphones (RMS ~0.002-0.005) are never dropped.
+    MIN_SEGMENT_RMS = 0.001
 
     def __init__(self, owner: "VADProcessor", sherpa_vad):
         self.o = owner
@@ -179,17 +186,28 @@ class SileroBackend:
         try:
             chunk = np.asarray(data, dtype=np.float32).reshape(-1)
             self.vad.accept_waveform(chunk)
-            self._since_flush += chunk.size
             self._samples_seen += chunk.size
             self._drain()
             # Hard cap mirrors EnergyBackend.MAX_SEGMENT_SECONDS: continuous
-            # speech must not accumulate forever.
-            if self._since_flush >= int(o.MAX_SEGMENT_SECONDS * o.sample_rate):
-                try:
-                    self.vad.flush()
-                except Exception:
-                    pass
-                self._drain()
+            # speech must not accumulate forever. Only count samples while
+            # speech is actually active; counting idle silence caused a
+            # permanent flush-every-chunk deadlock after a 30s pause.
+            try:
+                speaking = bool(self.vad.is_speech_detected())
+            except Exception:
+                speaking = False
+            if speaking:
+                self._since_flush += chunk.size
+                max_seg = getattr(o, "max_segment_seconds", o.MAX_SEGMENT_SECONDS)
+                if self._since_flush >= int(max_seg * o.sample_rate):
+                    self._since_flush = 0
+                    try:
+                        self.vad.flush()
+                    except Exception:
+                        pass
+                    self._drain()
+            else:
+                self._since_flush = 0
         except Exception as exc:
             logger.warning(f"[vad] Silero processing error: {exc}")
 
@@ -245,11 +263,15 @@ class VADProcessor:
     MAX_SEGMENT_SECONDS = 30.0
 
     def __init__(self, sample_rate=16000, chunk_size=512, on_speech_segment=None,
-                 min_silence_duration=0.8, engine=None, on_warning=None):
+                 min_silence_duration=0.8, engine=None, on_warning=None,
+                 max_segment_seconds=None):
         self.sample_rate = sample_rate
         self.chunk_size = chunk_size
         self.on_speech_segment = on_speech_segment
         self.min_silence_duration = min_silence_duration
+        self.max_segment_seconds = (
+            float(max_segment_seconds) if max_segment_seconds is not None else self.MAX_SEGMENT_SECONDS
+        )
         self.on_warning = on_warning
         self._audible_samples = 0
         self._warned = False
@@ -257,7 +279,11 @@ class VADProcessor:
         requested = _norm_engine(settings) if engine is None else str(engine).strip().lower()
         self.backend = None
         if requested in ("auto", "silero"):
-            sherpa_vad = _try_init_silero(sample_rate, min_silence_duration)
+            sherpa_vad = (
+                _try_init_silero(sample_rate, min_silence_duration, self.max_segment_seconds)
+                if max_segment_seconds is not None
+                else _try_init_silero(sample_rate, min_silence_duration)
+            )
             if sherpa_vad is not None:
                 self.backend = SileroBackend(self, sherpa_vad)
             elif requested == "silero":

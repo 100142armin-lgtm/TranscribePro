@@ -191,17 +191,32 @@ class AudioTranslationPipeline:
         if self.playback and getattr(self.capture, "filter_system_playback", False):
             self.playback.check_microphone_route(self.capture)
             
-        self.vad = VADProcessor(
+        # Simultaneous-interpretation cadence:
+        # - RECEIVE (listening to fast foreign speech): split on natural ~0.55s breath
+        #   pauses and force-cut at 8s so captions keep up in real time.
+        # - SEND (user speaking long sentences): honor the full vad_silence_duration (1.3s)
+        #   so thoughtful pauses never chop the user's sentence mid-thought.
+        if self.direction == PipelineDirection.RECEIVE:
+            vad_silence = min(float(settings.vad_silence_duration), 0.55)
+            vad_max_seg = 8.0
+        else:
+            vad_silence = (
+                max(float(settings.vad_silence_duration), SEND_MIN_SILENCE_SECONDS)
+                if self.playback else float(settings.vad_silence_duration)
+            )
+            vad_max_seg = 25.0
+
+        vad_kwargs = dict(
             sample_rate=16000,
             chunk_size=480,
             on_speech_segment=self._on_speech_segment,
-            # shortcut: pause-based boundaries, use sentence-aware buffering if short pauses still split clauses.
-            min_silence_duration=(
-                max(settings.vad_silence_duration, SEND_MIN_SILENCE_SECONDS)
-                if (self.direction == PipelineDirection.SEND and self.playback) else settings.vad_silence_duration
-            ),
+            min_silence_duration=vad_silence,
             on_warning=self._on_vad_warning,
         )
+        try:
+            self.vad = VADProcessor(**vad_kwargs, max_segment_seconds=vad_max_seg)
+        except TypeError:
+            self.vad = VADProcessor(**vad_kwargs)
         
         self.capture.add_callback(self._feed_vad)
         self.capture.add_callback(self._report_volume)

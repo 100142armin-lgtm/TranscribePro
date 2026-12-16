@@ -13,7 +13,8 @@ export const LANGUAGE_CODES = [
   'de',
   'es',
   'ru',
-  'pt',
+  'pt-PT',
+  'pt-BR',
   'it',
   'vi',
   'th',
@@ -74,7 +75,9 @@ const LANG_FALLBACKS: Record<string, string> = {
   de: 'German',
   es: 'Spanish',
   ru: 'Russian',
-  pt: 'Portuguese',
+  pt: 'Portuguese (European / African)',
+  'pt-PT': 'Portuguese (European / African)',
+  'pt-BR': 'Portuguese (Brazil)',
   it: 'Italian',
   vi: 'Vietnamese',
   th: 'Thai',
@@ -114,6 +117,15 @@ const LANG_FALLBACKS: Record<string, string> = {
   ht: 'Haitian Creole',
   general: 'General',
 };
+
+export function normalizeUiLangCode(code: string | undefined | null, fallback = ''): string {
+  const raw = String(code || '').trim();
+  if (!raw) return fallback;
+  const lowered = raw.toLowerCase().replace('_', '-');
+  if (lowered === 'pt' || lowered === 'pt-pt') return 'pt-PT';
+  if (lowered === 'pt-br') return 'pt-BR';
+  return raw;
+}
 
 export function langLabel(t: TranslateFn, code: string): string {
   const key = code === '' || code === 'general' ? 'lang.general' : `lang.${code}`;

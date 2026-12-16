@@ -18,6 +18,7 @@ import { CloseIcon, CheckCircleIcon } from '../components/Icons'
 import { SettingsSection } from '../components/SettingsSection'
 import { GoogleTtsSetup } from '../components/GoogleTtsSetup'
 import { GeminiLiveSettings } from '../components/GeminiLiveSettings'
+import { QuickCloudSetupCard } from '../components/QuickCloudSetupCard'
 import { ProviderBrandIcon } from '../components/ProviderBrandIcon'
 import { ProviderModelPicker } from '../components/ProviderModelPicker'
 import { ProviderSidebar } from '../components/ProviderSidebar'
@@ -960,6 +961,15 @@ export const SettingsPage: React.FC<SettingsPageProps> = () => {
       case 'api':
         return (
           <div className="s-group s-group--stack s-group--providers">
+            <QuickCloudSetupCard
+              settings={settings}
+              onApplied={(next, profileId) => {
+                setSettings(next)
+                setSelectedProviderId(profileId)
+                setProviderDraftDirty(false)
+              }}
+              onBackToWorkspace={() => navigate('/')}
+            />
             <SettingsSection
               title={t('settings.api.profiles_title', 'Providers')}
               className="s-section--providers"

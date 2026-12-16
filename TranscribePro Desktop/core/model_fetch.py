@@ -10,12 +10,25 @@ import shutil
 import socket
 import sys
 import tarfile
+import threading
 import urllib.error
 import urllib.request
 from pathlib import Path
 
 from config import MODELS_DIR
 from loguru import logger
+
+_FETCH_LOCKS_GUARD = threading.Lock()
+_FETCH_LOCKS: dict[str, threading.Lock] = {}
+
+
+def _lock_for(key: str) -> threading.Lock:
+    with _FETCH_LOCKS_GUARD:
+        lock = _FETCH_LOCKS.get(key)
+        if lock is None:
+            lock = threading.Lock()
+            _FETCH_LOCKS[key] = lock
+        return lock
 
 # Path-traversal guard for tarfile.extractall. Python 3.12+ accepts the
 # `filter='data'` kwarg and refuses members with absolute paths or `..`
@@ -119,6 +132,19 @@ def ensure_onnx_model(filename: str, url: str, *, subdir: str = "",
         raise RuntimeError(f"Failed to download {label or filename}: {exc}") from exc
 
 
+def _archive_bundle_intact(root: Path) -> bool:
+    """True only if .complete exists AND at least one real model payload file survived."""
+    if not (root / ".complete").is_file():
+        return False
+    try:
+        return any(
+            p.is_file() and p.name != ".complete" and p.stat().st_size > 0
+            for p in root.rglob("*")
+        )
+    except OSError:
+        return False
+
+
 def ensure_archive(url: str, *, subdir: str = "", min_bytes: int = 1_000_000,
                    label: str = "") -> Path:
     """Download a .tar.bz2 model bundle once and extract it under MODELS_DIR.
@@ -130,34 +156,37 @@ def ensure_archive(url: str, *, subdir: str = "", min_bytes: int = 1_000_000,
     stem = archive_name[:-8] if archive_name.endswith(".tar.bz2") else archive_name
     base_dir = Path(MODELS_DIR) / subdir if subdir else Path(MODELS_DIR)
     root = base_dir / stem
-    if (root / ".complete").is_file():
+    if _archive_bundle_intact(root):
         return root
 
-    base_dir.mkdir(parents=True, exist_ok=True)
-    tmp_arch = base_dir / (stem + ".partial.tar.bz2")
-    tmp_root = base_dir / (stem + ".partial")
-    logger.info(f"Downloading {label or archive_name} ...")
-    try:
-        _download_with_timeout(url, str(tmp_arch))
-        if not tmp_arch.is_file() or tmp_arch.stat().st_size < min_bytes:
-            raise RuntimeError("downloaded archive is missing or too small")
-        shutil.rmtree(tmp_root, ignore_errors=True)
-        tmp_root.mkdir(parents=True)
-        with tarfile.open(tmp_arch, "r:bz2") as tf:
-            _safe_extract(tf, tmp_root)
-        inner = tmp_root / stem
-        extracted = inner if inner.is_dir() else tmp_root
-        shutil.rmtree(root, ignore_errors=True)  # clear crashed leftovers
-        extracted.rename(root)
-        (root / ".complete").write_text("ok", encoding="utf-8")
-        logger.info(f"Model bundle ready: {root}")
-        return root
-    except Exception as exc:
-        raise RuntimeError(f"Failed to download {label or archive_name}: {exc}") from exc
-    finally:
-        for leftover in (tmp_arch,):
-            try:
-                leftover.unlink(missing_ok=True)
-            except OSError:
-                pass
-        shutil.rmtree(tmp_root, ignore_errors=True)
+    with _lock_for(str(root.resolve())):
+        if _archive_bundle_intact(root):
+            return root
+        base_dir.mkdir(parents=True, exist_ok=True)
+        tmp_arch = base_dir / (stem + ".partial.tar.bz2")
+        tmp_root = base_dir / (stem + ".partial")
+        logger.info(f"Downloading {label or archive_name} ...")
+        try:
+            _download_with_timeout(url, str(tmp_arch))
+            if not tmp_arch.is_file() or tmp_arch.stat().st_size < min_bytes:
+                raise RuntimeError("downloaded archive is missing or too small")
+            shutil.rmtree(tmp_root, ignore_errors=True)
+            tmp_root.mkdir(parents=True)
+            with tarfile.open(tmp_arch, "r:bz2") as tf:
+                _safe_extract(tf, tmp_root)
+            inner = tmp_root / stem
+            extracted = inner if inner.is_dir() else tmp_root
+            shutil.rmtree(root, ignore_errors=True)  # clear crashed leftovers
+            extracted.rename(root)
+            (root / ".complete").write_text("ok", encoding="utf-8")
+            logger.info(f"Model bundle ready: {root}")
+            return root
+        except Exception as exc:
+            raise RuntimeError(f"Failed to download {label or archive_name}: {exc}") from exc
+        finally:
+            for leftover in (tmp_arch,):
+                try:
+                    leftover.unlink(missing_ok=True)
+                except OSError:
+                    pass
+            shutil.rmtree(tmp_root, ignore_errors=True)

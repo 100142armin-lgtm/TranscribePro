@@ -131,7 +131,12 @@ def language_display_name(code: Optional[str]) -> str:
         return "Simplified Chinese (简体中文)"
     if is_traditional_lang(code):
         return "Traditional Chinese (繁體中文)"
-    return _LANGUAGE_NAMES.get(str(code).lower(), str(code))
+    key = str(code).strip().lower().replace("_", "-")
+    if key in ("pt", "pt-pt"):
+        return "European Portuguese (pt-PT)"
+    if key == "pt-br":
+        return "Brazilian Portuguese (pt-BR)"
+    return _LANGUAGE_NAMES.get(key, str(code))
 
 
 def asr_script_prompt(language: Optional[str]) -> str:

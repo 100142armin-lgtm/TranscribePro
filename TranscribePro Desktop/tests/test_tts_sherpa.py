@@ -161,3 +161,41 @@ async def test_sherpa_failure_no_sapi_raises_tts_unavailable(monkeypatch, tmp_pa
     monkeypatch.setattr(tts_engine.TTSManager, "_synthesize_sapi", boom_sapi)
     with pytest.raises(TTSUnavailable, match="SAPI also down"):
         await TTSManager().synthesize("hi", engine="sherpa")
+
+
+@pytest.mark.asyncio
+async def test_sherpa_supports_european_portuguese_piper_bundle(fake_sherpa, monkeypatch, tmp_path):
+    """European Portuguese (pt-PT) resolves its Piper .onnx bundle cleanly."""
+    from core import tts_engine
+
+    pt_root = tmp_path / "vits-piper-pt_PT-tugao-medium"
+    pt_root.mkdir()
+    (pt_root / "pt_PT-tugao-medium.onnx").write_bytes(b"O" * 32)
+    (pt_root / "tokens.txt").write_text("a 1\n", encoding="utf-8")
+    (pt_root / "espeak-ng-data").mkdir()
+
+    monkeypatch.setattr(tts_engine, "_ensure_sherpa_tts_bundle_for_language", lambda lang=None: pt_root)
+    data, mime = await TTSManager().synthesize("Olá, tudo bem?", language="pt", engine="sherpa")
+    assert mime == "audio/wav"
+    assert data[:4] == b"RIFF"
+    cfg = fake_sherpa["config"]
+    assert cfg.vits.model.endswith("pt_PT-tugao-medium.onnx")
+    assert cfg.vits.data_dir.endswith("espeak-ng-data")
+
+
+def test_portuguese_variants_select_distinct_sherpa_and_edge_voices():
+    from core.gemini_live_protocol import normalize_gemini_lang_code
+    from core.tts_engine import EDGE_DEFAULT_VOICES, SHERPA_PIPER_VOICES, _normalize_sherpa_lang
+    from core.zh_normalize import language_display_name
+
+    assert _normalize_sherpa_lang("pt-PT") == "pt-pt"
+    assert _normalize_sherpa_lang("pt-BR") == "pt-br"
+    assert "tugao" in SHERPA_PIPER_VOICES["pt-pt"]["url"]
+    assert "faber" in SHERPA_PIPER_VOICES["pt-br"]["url"]
+    assert EDGE_DEFAULT_VOICES["pt-pt"] == "pt-PT-RaquelNeural"
+    assert EDGE_DEFAULT_VOICES["pt-br"] == "pt-BR-FranciscaNeural"
+    assert normalize_gemini_lang_code("pt") == "pt-PT"
+    assert normalize_gemini_lang_code("pt-PT") == "pt-PT"
+    assert normalize_gemini_lang_code("pt-BR") == "pt-BR"
+    assert "European Portuguese" in language_display_name("pt-PT")
+    assert "Brazilian Portuguese" in language_display_name("pt-BR")

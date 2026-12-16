@@ -53,7 +53,7 @@ _CJK_BOUNDARY_RE = re.compile(r"[\u3400-\u9fff\uf900-\ufaff\u3040-\u30ff\uac00-\
 _EXACT_LANG_CODE_MAP = {
     "zh": "zh-Hans", "zh-cn": "zh-Hans", "zh-hans": "zh-Hans",
     "zh-tw": "zh-Hant", "zh-hk": "zh-Hant", "zh-hant": "zh-Hant",
-    "pt": "pt-BR",
+    "pt": "pt-PT", "pt-pt": "pt-PT", "pt-br": "pt-BR",
     "mg": "mg", "mg-mg": "mg",
     "sw": "sw", "sw-tz": "sw", "sw-ke": "sw",
     "tl": "fil", "fil": "fil", "fil-ph": "fil",

@@ -36,7 +36,7 @@ for _dir in (CONFIG_DIR, LOGS_DIR, RECORDINGS_DIR, MODELS_DIR):
         _dir.mkdir(parents=True, exist_ok=True)
     except OSError:
         pass
-APP_VERSION = "1.0.60"
+APP_VERSION = "2.0.0"
 APP_NAME = "TranscribePro"
 # GitHub owner/repo for default update + support links (override with TRANSCRIBEPRO_GITHUB_REPO).
 GITHUB_REPO = (os.getenv("TRANSCRIBEPRO_GITHUB_REPO") or "100142armin-lgtm/TranscribePro").strip().strip("/")
@@ -274,6 +274,7 @@ class Settings(BaseSettings):
         return changed
 
     offline_mode: bool = Field(default=False)
+    cloud_engine_backup: dict = Field(default_factory=dict)
     ollama_model: str = Field(default="gemma2:9b")
     ollama_base_url: str = Field(default="http://localhost:11434")
     auto_record: bool = Field(default=True)
@@ -321,7 +322,7 @@ class Settings(BaseSettings):
     def apply_offline_mode_engines(self) -> bool:
         """
         When offline_mode is on, pin engines to the local stack:
-        ASR = faster-whisper, MT = Ollama, TTS = Windows SAPI.
+        ASR = faster-whisper, MT = Ollama, TTS = Sherpa offline neural (fallback SAPI).
         Returns True if any field changed.
         """
         if not self.offline_mode:
@@ -333,12 +334,57 @@ class Settings(BaseSettings):
         if self.mt_engine != "local_ollama":
             self.mt_engine = "local_ollama"
             changed = True
-        if self.tts_engine != "local":
-            self.tts_engine = "local"
+        if self.tts_engine != "sherpa":
+            self.tts_engine = "sherpa"
             changed = True
         if self.live_speech_mode != "pipeline":
             self.live_speech_mode = "pipeline"
             changed = True
+        return changed
+
+    def snapshot_cloud_engines(self) -> None:
+        """Save current cloud engine settings before entering Private/Offline mode."""
+        self.cloud_engine_backup = {
+            "asr_engine": self.asr_engine,
+            "mt_engine": self.mt_engine,
+            "tts_engine": self.tts_engine,
+            "live_speech_mode": self.live_speech_mode,
+        }
+
+    def restore_cloud_engines(self, explicit_keys: set[str] | None = None) -> bool:
+        """Restore saved cloud engine settings when leaving Private/Offline mode."""
+        backup = self.cloud_engine_backup if isinstance(self.cloud_engine_backup, dict) else {}
+        skip = explicit_keys or set()
+        changed = False
+        if backup:
+            for key in ("asr_engine", "mt_engine", "tts_engine", "live_speech_mode"):
+                if key in skip or key not in backup:
+                    continue
+                val = backup.get(key)
+                if isinstance(val, str) and val and getattr(self, key, None) != val:
+                    setattr(self, key, val)
+                    changed = True
+            return changed
+
+        # Fallback when leaving offline_mode with no prior snapshot (e.g. upgraded from
+        # an older version that saved offline_mode=True): unpin local-only engines cleanly.
+        fallback = {
+            "asr_engine": "custom_openai" if self.asr_engine == "local" else self.asr_engine,
+            "mt_engine": "auto" if self.mt_engine == "local_ollama" else self.mt_engine,
+            "tts_engine": "edge" if self.tts_engine in ("local", "sherpa") else self.tts_engine,
+        }
+        try:
+            from core.gemini_live_protocol import resolve_gemini_api_key
+            if resolve_gemini_api_key(self):
+                fallback["live_speech_mode"] = "gemini_live"
+        except Exception:
+            pass
+        for key, val in fallback.items():
+            if key in skip:
+                continue
+            if getattr(self, key, None) != val:
+                setattr(self, key, val)
+                changed = True
         return changed
 
     @field_validator("speaker_diarization_enabled", mode="before")

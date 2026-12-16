@@ -17,6 +17,7 @@ import {
   PlayIcon, StopIcon, CloseIcon, SlidersIcon, SettingsIcon, SplitViewIcon, KeyboardIcon, ChatIcon,
 } from '../components/Icons'
 import { languageOptions } from '../shared/constants'
+import { normalizeUiLangCode } from '../shared/languages'
 import { SCENE_ORDER, getScene, sceneSettingsPatch, type SceneId } from '../shared/scenes'
 import { ActionErrorBanner } from '../components/ActionErrorBanner'
 import { ToastStack, type ToastItem } from '../components/Toast'
@@ -24,6 +25,7 @@ import { OutputVolumeControl } from '../components/OutputVolumeControl'
 import { ReceivePlaybackBar } from '../components/ReceivePlaybackBar'
 import { VolumeMeter } from '../components/VolumeMeter'
 import { PhraseDrawer } from '../features/phrases/PhraseDrawer'
+import { PrivateModeModal } from '../components/PrivateModeModal'
 import { classifyError, isRecoveredByTranslation } from '../shared/errorMap'
 import { countRealSubtitles, resolveResumeActionMode, type ResumableSession } from '../shared/sessionResume'
 import { shouldWarnReceiveLoopback } from '../shared/receivePlayback'
@@ -103,6 +105,9 @@ export const ConsolePage: React.FC<ConsolePageProps> = ({
   const [transcribeOnly, setTranscribeOnly] = useState(false)
   const [ttsVolume, setTtsVolume] = useState(100)
   const [ttsMuted, setTtsMuted] = useState(false)
+  const [offlineMode, setOfflineMode] = useState(false)
+  const [modeSwitching, setModeSwitching] = useState(false)
+  const [privateModalOpen, setPrivateModalOpen] = useState(false)
   const [activeScene, setActiveScene] = useState<SceneId>('meeting')
   const [packOffer, setPackOffer] = useState<SessionEndedData | null>(null)
   const [firstSubCue, setFirstSubCue] = useState(false)
@@ -528,16 +533,16 @@ export const ConsolePage: React.FC<ConsolePageProps> = ({
           receive: {
             ...current.receive,
             ...(saved.remember_language && {
-              source: saved.last_receive_source_lang || current.receive.source,
-              target: saved.last_receive_target_lang || current.receive.target,
+              source: normalizeUiLangCode(saved.last_receive_source_lang, current.receive.source),
+              target: normalizeUiLangCode(saved.last_receive_target_lang, current.receive.target),
             }),
           },
           send: {
             ...current.send,
             device: saved.last_send_input_device?.startsWith('mic:') ? saved.last_send_input_device : current.send.device,
             ...(saved.remember_language && {
-              source: saved.last_send_source_lang || current.send.source,
-              target: saved.last_send_target_lang || current.send.target,
+              source: normalizeUiLangCode(saved.last_send_source_lang, current.send.source),
+              target: normalizeUiLangCode(saved.last_send_target_lang, current.send.target),
             }),
           },
         }))
@@ -549,6 +554,7 @@ export const ConsolePage: React.FC<ConsolePageProps> = ({
         setReceiveTtsOutputDevice(saved.receive_tts_output_device || 'system')
         setReceiveTtsVolume(saved.receive_tts_volume ?? 70)
         setSendMonitorMode(saved.send_monitor_mode || 'off')
+        setOfflineMode(Boolean(saved.offline_mode))
         setRoutesReady(true)
       }).catch(() => {
         if (active) retry = window.setTimeout(load, 2000)
@@ -591,6 +597,93 @@ export const ConsolePage: React.FC<ConsolePageProps> = ({
       last_send_target_lang: languageSource,
     })
   }
+
+  const handleQuickModeToggle = useCallback(async (targetOffline: boolean) => {
+    if (modeSwitching || targetOffline === offlineMode) return
+    if (streamStatus.receive.running || streamStatus.send.running) {
+      pushToast({
+        variant: 'warn',
+        title: t('private_mode.stop_first_title', 'Stop active translation first'),
+        message: t('private_mode.stop_first_msg', 'Please stop listening or speaking before switching between Cloud and Private Mode.'),
+      })
+      return
+    }
+    setModeSwitching(true)
+    try {
+      if (!targetOffline) {
+        await api.updateSettings({ offline_mode: false })
+        setOfflineMode(false)
+        void runConnectivityCheck()
+        pushToast({
+          variant: 'info',
+          title: t('private_mode.switched_cloud_title', 'Switched to Cloud Mode'),
+          message: t('private_mode.switched_cloud_msg', 'Your cloud API settings have been restored automatically.'),
+        })
+        return
+      }
+      const localStatus = await api.getLocalPrivateStatus()
+      if (!localStatus.ready) {
+        setPrivateModalOpen(true)
+        return
+      }
+      const cachedAsr = localStatus.asr?.cached_models || []
+      const configuredAsr = (localStatus.asr?.model || '').trim().toLowerCase()
+      const targetAsr = (configuredAsr && cachedAsr.includes(configuredAsr))
+        ? configuredAsr
+        : (cachedAsr[0] || localStatus.hardware.recommended_asr_model || 'small')
+      const targetModel = localStatus.ollama.configured_model || localStatus.hardware.recommended_ollama_model
+      const isHeavyLocalLlm = /(?:7b|8b|9b|12b|14b|latest)$/i.test(targetModel)
+      const isNvidiaGpu = Boolean(
+        localStatus.hardware.has_dedicated_gpu
+        && /nvidia|geforce|rtx|gtx|quadro/i.test(localStatus.hardware.gpu_name || ''),
+      )
+      const asrDevicePatch = (localStatus.hardware.vram_gb > 0 && localStatus.hardware.vram_gb <= 9.0 && isHeavyLocalLlm)
+        ? { asr_local_device: 'cpu' as const }
+        : (isNvidiaGpu && localStatus.hardware.vram_gb >= 3.5)
+          ? { asr_local_device: 'cuda' as const }
+          : {}
+      await api.updateSettings({
+        offline_mode: true,
+        ollama_model: targetModel,
+        asr_local_model: targetAsr,
+        ...asrDevicePatch,
+        tts_engine: 'sherpa',
+      })
+      setOfflineMode(true)
+      void runConnectivityCheck()
+      pushToast({
+        variant: 'info',
+        title: t('private_mode.switched_private_title', 'Switched to Private Mode'),
+        message: t('private_mode.switched_private_msg', '100% local & offline ({model}). Warming up GPU in background…', {
+          model: targetModel,
+        }),
+      })
+      // Non-blocking background warm-up so the user can stay on the console immediately.
+      void api.warmupOllama(targetModel).catch(() => {})
+      void api.prepareLocalAsr().catch(() => {})
+      const ttsLangs = receiveTtsEnabled ? [routes.send.target, routes.receive.target] : [routes.send.target]
+      void api.prepareOfflineTts(ttsLangs).catch(() => {})
+    } catch (err: any) {
+      pushToast({
+        variant: 'error',
+        title: t('private_mode.switch_failed', 'Could not switch mode'),
+        message: err?.message || String(err || ''),
+      })
+    } finally {
+      setModeSwitching(false)
+    }
+  }, [
+    modeSwitching,
+    offlineMode,
+    streamStatus.receive.running,
+    streamStatus.send.running,
+    pushToast,
+    t,
+    runConnectivityCheck,
+    routes.send.target,
+    routes.receive.target,
+    receiveTtsEnabled,
+  ])
 
  // entries
   const running = status.running
@@ -941,6 +1034,86 @@ export const ConsolePage: React.FC<ConsolePageProps> = ({
             </button>
           )}
           <div className="ctrl-badge-row">
+            <div
+              role="group"
+              aria-label={t('private_mode.switch_aria', 'Cloud or Private Mode')}
+              style={{
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: 2,
+                padding: 2,
+                borderRadius: 999,
+                border: '1px solid var(--border)',
+                background: 'var(--bg-subtle, rgba(128,128,128,0.1))',
+              }}
+            >
+              <button
+                type="button"
+                disabled={modeSwitching}
+                aria-pressed={!offlineMode}
+                title={t('private_mode.pill_cloud_hint', 'Cloud Mode (Gemini / Groq). Click to switch immediately.')}
+                onClick={() => void handleQuickModeToggle(false)}
+                style={{
+                  border: 'none',
+                  borderRadius: 999,
+                  padding: '3px 10px',
+                  fontSize: 12,
+                  lineHeight: 1.4,
+                  cursor: modeSwitching ? 'wait' : 'pointer',
+                  fontWeight: !offlineMode ? 600 : 500,
+                  background: !offlineMode ? 'rgba(59, 130, 246, 0.2)' : 'transparent',
+                  color: !offlineMode ? '#3b82f6' : 'inherit',
+                  opacity: !offlineMode ? 1 : 0.72,
+                  transition: 'all 0.15s ease',
+                }}
+              >
+                ☁️ {t('private_mode.short_cloud', 'Cloud')}
+              </button>
+              <button
+                type="button"
+                disabled={modeSwitching}
+                aria-pressed={offlineMode}
+                title={t('private_mode.pill_private_hint', 'Private Mode (100% local offline). Click to switch immediately.')}
+                onClick={() => void handleQuickModeToggle(true)}
+                style={{
+                  border: 'none',
+                  borderRadius: 999,
+                  padding: '3px 10px',
+                  fontSize: 12,
+                  lineHeight: 1.4,
+                  cursor: modeSwitching ? 'wait' : 'pointer',
+                  fontWeight: offlineMode ? 600 : 500,
+                  background: offlineMode ? 'rgba(16, 185, 129, 0.2)' : 'transparent',
+                  color: offlineMode ? '#10b981' : 'inherit',
+                  opacity: offlineMode ? 1 : 0.72,
+                  transition: 'all 0.15s ease',
+                }}
+              >
+                🔒 {t('private_mode.short_private', 'Private')}
+              </button>
+              <button
+                type="button"
+                disabled={modeSwitching}
+                title={t('private_mode.manage_models_hint', 'Manage local Private Mode models & hardware check')}
+                aria-label={t('private_mode.manage_models_hint', 'Manage local Private Mode models & hardware check')}
+                onClick={() => setPrivateModalOpen(true)}
+                style={{
+                  border: 'none',
+                  borderRadius: 999,
+                  padding: '3px 6px',
+                  fontSize: 12,
+                  lineHeight: 1.4,
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  cursor: 'pointer',
+                  background: 'transparent',
+                  color: 'inherit',
+                  opacity: 0.7,
+                }}
+              >
+                <SlidersIcon size={13} />
+              </button>
+            </div>
             <button
               type="button"
               className={`connectivity-pill ${
@@ -1330,6 +1503,15 @@ export const ConsolePage: React.FC<ConsolePageProps> = ({
         ))}
       </div>
       <PhraseDrawer open={phraseDrawerOpen} onClose={() => setPhraseDrawerOpen(false)} />
+      <PrivateModeModal
+        open={privateModalOpen}
+        busy={streamStatus.receive.running || streamStatus.send.running}
+        onClose={() => setPrivateModalOpen(false)}
+        onModeChanged={(nextOffline) => {
+          setOfflineMode(nextOffline)
+          void runConnectivityCheck()
+        }}
+      />
     </div>
   )
 }

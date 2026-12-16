@@ -258,6 +258,11 @@ class ASRManager:
                 raise RuntimeError(self._local_load_error)
 
             try:
+                # hf-xet can stall indefinitely at 0 MB behind Windows proxies/VPNs.
+                # Force standard HTTP downloads with a finite per-request timeout.
+                import os
+                os.environ.setdefault("HF_HUB_DISABLE_XET", "1")
+                os.environ.setdefault("HF_HUB_DOWNLOAD_TIMEOUT", "60")
                 from faster_whisper import WhisperModel
             except Exception as exc:
                 self._local_load_error = (
@@ -285,6 +290,25 @@ class ASRManager:
                 logger.info(f"Local ASR model ready: {model_size}")
                 return self._local_model
             except Exception as exc:
+                if device == "cuda":
+                    logger.warning(
+                        f"Local ASR CUDA load failed for '{model_size}' ({exc}); "
+                        "falling back to CPU (int8) automatically."
+                    )
+                    try:
+                        self._local_model = WhisperModel(
+                            model_size,
+                            device="cpu",
+                            compute_type="int8",
+                            download_root=str(MODELS_DIR),
+                        )
+                        self._local_model_key = key
+                        self._local_load_error = None
+                        self._local_load_failed_at = 0.0
+                        logger.info(f"Local ASR model ready on CPU fallback: {model_size}")
+                        return self._local_model
+                    except Exception as cpu_exc:
+                        exc = cpu_exc
                 self._local_model = None
                 self._local_model_key = key  # remember which combo failed
                 self._local_load_error = f"Failed to load local ASR model '{model_size}': {exc}"
@@ -313,15 +337,26 @@ class ASRManager:
         )
         parts = []
         for segment in segments:
+            no_speech = getattr(segment, "no_speech_prob", None)
+            avg_logprob = getattr(segment, "avg_logprob", None)
+            if (
+                isinstance(no_speech, (int, float)) and 0.7 < no_speech <= 1.0
+                and isinstance(avg_logprob, (int, float)) and avg_logprob < -1.0
+            ):
+                continue
             text = (getattr(segment, "text", None) or "").strip()
             if text:
                 parts.append(text)
         text = " ".join(parts).strip()
-        if not text:
-            raise RuntimeError("Local ASR returned no text.")
         detected = getattr(info, "language", None) or lang or "en"
+        provider_label = f"local:{settings.asr_local_model or 'tiny'}"
+        if not text:
+            # Silence / non-speech bursts triggered by VAD should be skipped quietly
+            # just like cloud Groq ASR, rather than surfacing an error toast.
+            logger.debug("Local ASR returned empty text for segment; skipping.")
+            return "", detected, provider_label
         text = normalize_chinese_text(text, language or detected)
-        return text, detected, f"local:{settings.asr_local_model or 'tiny'}"
+        return text, detected, provider_label
 
     async def _transcribe_local(self, audio_data, sample_rate=16000, language=None):
         return await asyncio.to_thread(self._transcribe_local_sync, audio_data, sample_rate, language)

@@ -13,7 +13,7 @@ def test_apply_offline_mode_engines():
     assert s.apply_offline_mode_engines() is True
     assert s.asr_engine == "local"
     assert s.mt_engine == "local_ollama"
-    assert s.tts_engine == "local"
+    assert s.tts_engine == "sherpa"
     # second call is a no-op
     assert s.apply_offline_mode_engines() is False
 
@@ -40,4 +40,4 @@ def test_settings_post_pins_offline_engines(monkeypatch, tmp_path):
     assert body.get("offline_mode") is True
     assert body.get("asr_engine") == "local"
     assert body.get("mt_engine") == "local_ollama"
-    assert body.get("tts_engine") == "local"
+    assert body.get("tts_engine") == "sherpa"

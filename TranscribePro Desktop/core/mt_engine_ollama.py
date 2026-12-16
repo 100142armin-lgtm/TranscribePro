@@ -5,6 +5,48 @@ from core.mt_engine_base import MTEngine
 from core.provider_http import provider_post, provider_url
 
 
+OLLAMA_MT_OPTIONS = {
+    # Keep KV cache compact so 4B-9B models stay 100% in GPU VRAM on 6-8 GB laptops
+    # instead of spilling layers to CPU RAM (~150 ms on GPU vs 20-30 s timeout on CPU).
+    "num_ctx": 2048,
+    "num_predict": 256,
+    "temperature": 0.2,
+}
+OLLAMA_KEEP_ALIVE = "15m"
+
+
+async def warmup_ollama_model(model: str, base_url: str | None = None) -> dict:
+    """Pre-load the selected Ollama model into GPU VRAM with compact KV cache."""
+    clean = str(model or "").strip()
+    if not clean:
+        return {"ok": False, "error": "No Ollama model specified."}
+    raw_base = (base_url or settings.ollama_base_url or "http://localhost:11434").strip().rstrip("/")
+    base = provider_url(raw_base).rstrip("/")
+    payload = {
+        "model": clean,
+        "messages": [{"role": "user", "content": "hi"}],
+        "stream": False,
+        "keep_alive": OLLAMA_KEEP_ALIVE,
+        "options": {**OLLAMA_MT_OPTIONS, "num_predict": 1},
+    }
+    try:
+        response = await provider_post(f"{base}/api/chat", timeout=60, json=payload)
+        if response.status_code == 404:
+            detail = ""
+            try:
+                detail = str(response.json().get("error") or "").strip()
+            except Exception:
+                detail = ""
+            return {"ok": False, "error": detail or f"Ollama model '{clean}' is not installed."}
+        response.raise_for_status()
+        return {"ok": True, "model": clean}
+    except httpx.TimeoutException:
+        return {"ok": False, "error": f"Ollama warmup timed out for '{clean}'."}
+    except Exception as exc:
+        detail = str(exc).strip() or type(exc).__name__
+        return {"ok": False, "error": detail}
+
+
 class OllamaEngine(MTEngine):
     def __init__(self, model="gemma2:9b"):
         self.model = model
@@ -48,6 +90,8 @@ class OllamaEngine(MTEngine):
             "model": self.model,
             "messages": [{"role": "system", "content": system_prompt}],
             "stream": False,
+            "keep_alive": OLLAMA_KEEP_ALIVE,
+            "options": dict(OLLAMA_MT_OPTIONS),
         }
         if context:
             for item in context:
@@ -57,11 +101,28 @@ class OllamaEngine(MTEngine):
 
         try:
             base = provider_url(self.base_url).rstrip("/")
-            response = await provider_post(f"{base}/api/chat", timeout=30, json=payload)
+            response = await provider_post(f"{base}/api/chat", timeout=60, json=payload)
+            if response.status_code == 404:
+                detail = ""
+                try:
+                    detail = str(response.json().get("error") or "").strip()
+                except Exception:
+                    detail = ""
+                raise RuntimeError(
+                    detail or f"Ollama model '{self.model}' is not installed on this computer."
+                )
             response.raise_for_status()
             translated = response.json().get("message", {}).get("content", "").strip()
+        except httpx.TimeoutException as exc:
+            raise RuntimeError(
+                f"Ollama request timed out after 60s for '{self.model}'. "
+                "The model may be too large for available GPU VRAM; try gemma3:4b or gemma2:2b."
+            ) from exc
+        except RuntimeError:
+            raise
         except Exception as exc:
-            raise RuntimeError(f"Ollama request failed: {exc}") from exc
+            detail = str(exc).strip() or type(exc).__name__
+            raise RuntimeError(f"Ollama request failed: {detail}") from exc
         if not translated:
             raise RuntimeError("Ollama returned an empty translation.")
         translated = normalize_chinese_text(translated, target_lang)

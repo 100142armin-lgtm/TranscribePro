@@ -162,3 +162,58 @@ def test_reset_resets_active_backend(monkeypatch):
     vad.process_audio(_loud())
     vad.reset()
     assert fake.resets == 1
+
+
+def test_silero_does_not_deadlock_after_long_silence(monkeypatch):
+    """Pausing 30+ seconds between utterances must never trigger repeated flush()."""
+    class PausingSileroVad(FakeSherpaVad):
+        def __init__(self):
+            super().__init__(samples_per_segment=9600, trigger_after=3, sample_value=0.0025)
+            self.flushes = 0
+            self.speaking = False
+
+        def accept_waveform(self, samples):
+            if float(np.sqrt(np.mean(np.square(samples)))) > 0.01:
+                self.speaking = True
+                super().accept_waveform(samples)
+            else:
+                self.speaking = False
+
+        def is_speech_detected(self):
+            return self.speaking
+
+        def flush(self):
+            self.flushes += 1
+            self._chunks.clear()
+
+    fake = PausingSileroVad()
+    monkeypatch.setattr("core.vad._try_init_silero", lambda *a, **k: fake)
+    seen = []
+    vad = VADProcessor(on_speech_segment=seen.append, engine="silero")
+
+    # Simulate 35 seconds of thinking/silence (> MAX_SEGMENT_SECONDS=30s)
+    for _ in range(35 * 16000 // 512):
+        vad.process_audio(_quiet(512))
+    assert fake.flushes == 0
+
+    # Speak again (including softer laptop mic RMS=0.0025) — must emit cleanly!
+    for _ in range(4):
+        vad.process_audio(_loud(512))
+    assert len(seen) == 1
+    assert fake.flushes == 0
+
+
+def test_vad_honors_custom_max_segment_seconds_for_receive(monkeypatch):
+    """Receive pipeline passes max_segment_seconds=8.0 to Silero and Energy backends."""
+    captured = {}
+
+    def fake_init(rate, silence, max_speech=20.0):
+        captured["rate"] = rate
+        captured["silence"] = silence
+        captured["max_speech"] = max_speech
+        return FakeSherpaVad()
+
+    monkeypatch.setattr("core.vad._try_init_silero", fake_init)
+    vad = VADProcessor(min_silence_duration=0.55, max_segment_seconds=8.0, engine="silero")
+    assert captured == {"rate": 16000, "silence": 0.55, "max_speech": 8.0}
+    assert vad.max_segment_seconds == 8.0

@@ -23,12 +23,51 @@ from core.tts_openai import (
 )
 
 
-# Offline neural voice pack (Chinese-English bilingual, ~160 MB one-time).
-# k2-fsa ships it as a single tar.bz2 with every auxiliary file inside.
+# Offline neural voice packs (downloaded once into MODELS_DIR/tts, 100% offline thereafter).
+# k2-fsa ships each bundle as a single tar.bz2 with model, tokens, and phonemizer data inside.
 SHERPA_TTS_URL = (
     "https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/"
     "vits-melo-tts-zh_en.tar.bz2"
 )
+SHERPA_PIPER_VOICES = {
+    "pt-pt": {
+        # European Portuguese (pt-PT), closely aligned with African Portuguese variants.
+        "url": "https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/vits-piper-pt_PT-tugao-medium.tar.bz2",
+        "min_bytes": 40_000_000,
+        "label": "Sherpa offline European Portuguese voice (pt-PT, ~64 MB)",
+    },
+    "pt-br": {
+        "url": "https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/vits-piper-pt_BR-faber-medium.tar.bz2",
+        "min_bytes": 40_000_000,
+        "label": "Sherpa offline Brazilian Portuguese voice (pt-BR, ~64 MB)",
+    },
+    "pt": {
+        "url": "https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/vits-piper-pt_PT-tugao-medium.tar.bz2",
+        "min_bytes": 40_000_000,
+        "label": "Sherpa offline European Portuguese voice (pt-PT, ~64 MB)",
+    },
+    "fr": {
+        "url": "https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/vits-piper-fr_FR-siwis-medium.tar.bz2",
+        "min_bytes": 40_000_000,
+        "label": "Sherpa offline French voice (fr-FR, ~64 MB)",
+    },
+    "es": {
+        "url": "https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/vits-piper-es_ES-davefx-medium.tar.bz2",
+        "min_bytes": 40_000_000,
+        "label": "Sherpa offline Spanish voice (es-ES, ~64 MB)",
+    },
+    "de": {
+        "url": "https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/vits-piper-de_DE-thorsten-medium.tar.bz2",
+        "min_bytes": 40_000_000,
+        "label": "Sherpa offline German voice (de-DE, ~64 MB)",
+    },
+    "it": {
+        "url": "https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/vits-piper-it_IT-paola-medium.tar.bz2",
+        "min_bytes": 40_000_000,
+        "label": "Sherpa offline Italian voice (it-IT, ~64 MB)",
+    },
+}
+SHERPA_SUPPORTED_LANGUAGES = frozenset({"zh", "en", *SHERPA_PIPER_VOICES.keys()})
 _SHERPA_TTS_CACHE = {}  # root_path -> OfflineTts instance (per-process)
 EDGE_SAMPLE_RATE = 24000
 GOOGLE_TTS_SAMPLE_RATE = 24000
@@ -54,7 +93,8 @@ EDGE_DEFAULT_VOICES = {
     "ja": "ja-JP-NanamiNeural", "ko": "ko-KR-SunHiNeural",
     "fr": "fr-FR-DeniseNeural", "de": "de-DE-KatjaNeural",
     "es": "es-ES-ElviraNeural", "ru": "ru-RU-SvetlanaNeural",
-    "pt": "pt-PT-RaquelNeural", "it": "it-IT-ElsaNeural",
+    "pt": "pt-PT-RaquelNeural", "pt-pt": "pt-PT-RaquelNeural",
+    "pt-br": "pt-BR-FranciscaNeural", "it": "it-IT-ElsaNeural",
     "vi": "vi-VN-HoaiMyNeural", "th": "th-TH-PremwadeeNeural",
     "ar": "ar-SA-ZariyahNeural", "hi": "hi-IN-SwaraNeural",
     "id": "id-ID-GadisNeural", "ms": "ms-MY-YasminNeural",
@@ -91,23 +131,60 @@ def _ensure_sherpa_tts_bundle() -> Path:
     )
 
 
+def _normalize_sherpa_lang(language: str | None) -> str:
+    full = (language or "").replace("_", "-").strip().lower()
+    if full in SHERPA_PIPER_VOICES:
+        return full
+    return full.split("-")[0]
+
+
+def _ensure_sherpa_tts_bundle_for_language(language: str | None = None) -> Path:
+    """Resolve and download the offline Sherpa neural voice pack for `language`."""
+    lang = _normalize_sherpa_lang(language)
+    if not lang or lang in {"zh", "en"}:
+        return _ensure_sherpa_tts_bundle()
+    spec = SHERPA_PIPER_VOICES.get(lang)
+    if not spec:
+        raise TTSUnavailable(
+            f"No offline Sherpa neural voice pack is available for language '{lang}'."
+        )
+    from core.model_fetch import ensure_archive
+
+    return ensure_archive(
+        spec["url"],
+        subdir="tts",
+        min_bytes=spec["min_bytes"],
+        label=spec["label"],
+    )
+
+
 def _build_sherpa_tts(root: Path):
-    """Create sherpa_onnx.OfflineTts from a melo/vits bundle layout."""
+    """Create sherpa_onnx.OfflineTts from a melo/vits/piper bundle layout."""
     import sherpa_onnx
 
     config = sherpa_onnx.OfflineTtsConfig()
-    vits = config.vits
-    vits.model = str(root / "model.onnx")
+    # Real sherpa-onnx nests VITS under config.model.vits; keep fallback to config.vits for mocks.
+    model_cfg = getattr(config, "model", config)
+    vits = model_cfg.vits
+    onnx_path = root / "model.onnx"
+    if not onnx_path.is_file():
+        onnx_candidates = sorted(root.glob("*.onnx"))
+        if onnx_candidates:
+            onnx_path = onnx_candidates[0]
+    vits.model = str(onnx_path)
     for attr, rel in (("lexicon", "lexicon.txt"), ("tokens", "tokens.txt"),
                       ("dict_dir", "dict"), ("data_dir", "espeak-ng-data")):
         candidate = root / rel
         if candidate.exists():
             setattr(vits, attr, str(candidate))
-    rule_fsts = ";".join(str(p) for p in sorted(root.glob("*.fst")))
+    # sherpa-onnx parses rule_fsts as a comma-separated list of .fst paths (not semicolons).
+    rule_fsts = ",".join(str(p) for p in sorted(root.glob("*.fst")))
     if rule_fsts:
         config.rule_fsts = rule_fsts
-    config.num_threads = 1
-    config.debug = 0
+    if hasattr(model_cfg, "num_threads"):
+        model_cfg.num_threads = 2
+    if hasattr(model_cfg, "debug"):
+        model_cfg.debug = 0
     tts = sherpa_onnx.OfflineTts(config)
     if tts is None or getattr(tts, "sample_rate", 0) <= 0:
         raise RuntimeError("sherpa-onnx rejected the voice bundle")
@@ -241,15 +318,21 @@ class TTSManager:
             raise TTSUnavailable("Edge TTS is not installed. Run: pip install edge-tts") from e
 
         if not voice:
-            lang = (language or "").replace("_", "-").lower().split("-")[0]
+            full = (language or "").replace("_", "-").strip().lower()
+            lang = full.split("-")[0]
             if lang in EDGE_UNSUPPORTED_LANGUAGES:
                 raise TTSUnavailable(
                     f"Edge TTS does not provide a voice for language '{lang}'. "
                     "Use Gemini Live (gemini-4-live-translate) or OpenAI TTS for spoken output."
                 )
             voice = settings.tts_voice_edge or EDGE_DEFAULT_VOICES["zh"]
-            default = EDGE_DEFAULT_VOICES.get(lang)
-            if default and voice.split("-")[0].lower() != default.split("-")[0].lower():
+            exact_default = EDGE_DEFAULT_VOICES.get(full)
+            default = exact_default or EDGE_DEFAULT_VOICES.get(lang)
+            if exact_default and "-" in full:
+                # Honor explicit regional language selection (e.g. pt-PT vs pt-BR).
+                if "-".join(voice.split("-")[:2]).lower() != "-".join(exact_default.split("-")[:2]).lower():
+                    voice = exact_default
+            elif default and voice.split("-")[0].lower() != default.split("-")[0].lower():
                 voice = default
         return edge_tts.Communicate(text or "TranscribePro voice preview.", voice)
 
@@ -323,7 +406,7 @@ class TTSManager:
     async def speak(self, text, language, engine, playback):
         if engine == "google":
             if settings.offline_mode:
-                engine = "local"
+                engine = "sherpa"
             elif _is_french(language):
                 try:
                     return await playback.play_pcm_async(self._stream_google_pcm(text), GOOGLE_TTS_SAMPLE_RATE)
@@ -472,9 +555,12 @@ class TTSManager:
         return await asyncio.to_thread(self._synthesize_sapi_sync, text, language)
 
     async def _synthesize_sherpa(self, text, language=None):
-        """Fully offline neural synthesis via sherpa-onnx (vits/melo)."""
-        if language and language.replace("_", "-").lower().split("-")[0] not in {"zh", "en"}:
-            raise TTSUnavailable("The installed Sherpa voice supports Chinese and English.")
+        """Fully offline neural synthesis via sherpa-onnx (melo zh/en + Piper multi-language)."""
+        lang = _normalize_sherpa_lang(language)
+        if lang and lang not in SHERPA_SUPPORTED_LANGUAGES:
+            raise TTSUnavailable(
+                f"No offline Sherpa neural voice pack is available for language '{lang}'."
+            )
         try:
             import numpy as np
             import soundfile as sf
@@ -482,7 +568,7 @@ class TTSManager:
             raise TTSUnavailable("soundfile/numpy are required for Sherpa TTS") from e
 
         def _run_sync():
-            root = _ensure_sherpa_tts_bundle()
+            root = _ensure_sherpa_tts_bundle_for_language(language)
             key = str(root.resolve())
             tts = _SHERPA_TTS_CACHE.get(key)
             if tts is None:
