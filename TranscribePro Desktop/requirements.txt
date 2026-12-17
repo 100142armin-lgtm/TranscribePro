@@ -45,7 +45,7 @@ uvicorn>=0.22.0
 websockets>=11.0
 
 # Exports (History → DOCX)
-python-docx>=1.1.0
+python-docx>=1.2.0
 
 # Tests
 pytest>=8.0.0
