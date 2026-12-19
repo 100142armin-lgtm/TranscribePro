@@ -7731,3 +7731,119 @@ button, input, select, textarea {
   text-align: right;
   font-variant-numeric: tabular-nums;
 }
+
+/* ============================================================
+ * Floating Recording Status Capsule (Defense 2)
+ * ============================================================ */
+html.recording-capsule-doc,
+body.recording-capsule-doc {
+  background: transparent !important;
+  overflow: hidden;
+  margin: 0;
+  padding: 0;
+}
+
+.rec-capsule {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 36px;
+  margin: 4px;
+  padding: 0 8px 0 12px;
+  border-radius: 999px;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: #f8fafc;
+  user-select: none;
+  -webkit-app-region: drag;
+  backdrop-filter: blur(12px);
+  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.35);
+}
+
+.rec-capsule--cloud {
+  background: rgba(24, 16, 20, 0.92);
+  border: 1.5px solid rgba(239, 68, 68, 0.78);
+}
+
+.rec-capsule--private {
+  background: rgba(14, 24, 20, 0.92);
+  border: 1.5px solid rgba(16, 185, 129, 0.72);
+}
+
+.rec-capsule-dot {
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  flex-shrink: 0;
+}
+
+.rec-capsule--cloud .rec-capsule-dot {
+  background: #ef4444;
+  box-shadow: 0 0 8px rgba(239, 68, 68, 0.9);
+  animation: rec-capsule-pulse 1.3s ease-in-out infinite;
+}
+
+.rec-capsule--private .rec-capsule-dot {
+  background: #10b981;
+  box-shadow: 0 0 6px rgba(16, 185, 129, 0.8);
+}
+
+@keyframes rec-capsule-pulse {
+  0%, 100% { opacity: 1; transform: scale(1); }
+  50% { opacity: 0.45; transform: scale(0.84); }
+}
+
+.rec-capsule-label {
+  flex: 1;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  letter-spacing: 0.01em;
+}
+
+.rec-capsule-open,
+.rec-capsule-stop {
+  -webkit-app-region: no-drag;
+  border: none;
+  cursor: pointer;
+  font-weight: 600;
+  transition: background 0.15s ease, transform 0.1s ease;
+}
+
+.rec-capsule-open {
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  background: rgba(255, 255, 255, 0.10);
+  color: #e2e8f0;
+  font-size: 12px;
+  line-height: 1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.rec-capsule-open:hover {
+  background: rgba(255, 255, 255, 0.22);
+}
+
+.rec-capsule-stop {
+  height: 24px;
+  padding: 0 11px;
+  border-radius: 999px;
+  font-size: 12px;
+  color: #ffffff;
+  background: #dc2626;
+}
+
+.rec-capsule-stop:hover {
+  background: #b91c1c;
+}
+
+.rec-capsule--private .rec-capsule-stop {
+  background: rgba(255, 255, 255, 0.16);
+}
+
+.rec-capsule--private .rec-capsule-stop:hover {
+  background: #dc2626;
+}

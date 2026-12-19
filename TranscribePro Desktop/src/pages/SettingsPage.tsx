@@ -426,10 +426,28 @@ export const SettingsPage: React.FC<SettingsPageProps> = () => {
         if (echoed.asr_engine || echoed.mt_engine || echoed.tts_engine || typeof echoed.offline_mode === 'boolean') {
           setSettings((prev) => (prev ? { ...prev, ...echoed } : prev))
         }
+        if (typeof echoed.offline_mode === 'boolean') {
+          window.dispatchEvent(new CustomEvent('offline-mode-change', { detail: echoed.offline_mode }))
+        }
       }
       setMessage(t('settings.saved', 'Saved'), 'success')
       if (key === 'sidebar_show_labels') {
         window.dispatchEvent(new CustomEvent('sidebar-labels-change', { detail: value }))
+      }
+      if (
+        key === 'safety_capsule_enabled'
+        || key === 'safety_cloud_silence_minutes'
+        || key === 'safety_private_silence_minutes'
+        || key === 'safety_cloud_confirm_minutes'
+      ) {
+        window.dispatchEvent(new CustomEvent('safety-settings-change', {
+          detail: {
+            ...(key === 'safety_capsule_enabled' ? { capsuleEnabled: Boolean(value) } : {}),
+            ...(key === 'safety_cloud_silence_minutes' ? { cloudSilenceMinutes: Number(value) } : {}),
+            ...(key === 'safety_private_silence_minutes' ? { privateSilenceMinutes: Number(value) } : {}),
+            ...(key === 'safety_cloud_confirm_minutes' ? { cloudConfirmMinutes: Number(value) } : {}),
+          },
+        }))
       }
       if (key === 'asr_live_captions') {
         // Apply the change to the running pipeline without a restart.
@@ -921,6 +939,57 @@ export const SettingsPage: React.FC<SettingsPageProps> = () => {
               <label className="srow">
                 <span className="slabel">{t('settings.general.sidebar_labels', 'Show sidebar labels')}</span>
                 <input type="checkbox" checked={settings.sidebar_show_labels ?? false} onChange={(e) => update('sidebar_show_labels', e.target.checked)} />
+              </label>
+            </SettingsSection>
+            <SettingsSection
+              title={t('settings.safety.title', 'Recording Safety Guard')}
+              description={t('settings.safety.desc', 'Prevents accidental Cloud upload when you forget to stop after a call.')}
+            >
+              <label className="srow">
+                <span className="slabel">{t('settings.safety.capsule', 'Floating desktop Stop capsule while active')}</span>
+                <input
+                  type="checkbox"
+                  checked={settings.safety_capsule_enabled ?? true}
+                  onChange={(e) => update('safety_capsule_enabled', e.target.checked)}
+                />
+              </label>
+              <label className="srow">
+                <span className="slabel">{t('settings.safety.cloud_silence', 'Cloud Mode silence auto-stop')}</span>
+                <select
+                  value={String(settings.safety_cloud_silence_minutes ?? 3)}
+                  onChange={(e) => update('safety_cloud_silence_minutes', parseInt(e.target.value, 10) || 0)}
+                >
+                  <option value="2">{t('settings.safety.minutes_n', '{n} min', { n: 2 })}</option>
+                  <option value="3">{t('settings.safety.minutes_n_rec', '{n} min (Recommended)', { n: 3 })}</option>
+                  <option value="5">{t('settings.safety.minutes_n', '{n} min', { n: 5 })}</option>
+                  <option value="10">{t('settings.safety.minutes_n', '{n} min', { n: 10 })}</option>
+                  <option value="0">{t('settings.safety.off', 'Off')}</option>
+                </select>
+              </label>
+              <label className="srow">
+                <span className="slabel">{t('settings.safety.private_silence', 'Private Mode silence auto-stop')}</span>
+                <select
+                  value={String(settings.safety_private_silence_minutes ?? 10)}
+                  onChange={(e) => update('safety_private_silence_minutes', parseInt(e.target.value, 10) || 0)}
+                >
+                  <option value="5">{t('settings.safety.minutes_n', '{n} min', { n: 5 })}</option>
+                  <option value="10">{t('settings.safety.minutes_n_rec', '{n} min (Recommended)', { n: 10 })}</option>
+                  <option value="20">{t('settings.safety.minutes_n', '{n} min', { n: 20 })}</option>
+                  <option value="30">{t('settings.safety.minutes_n', '{n} min', { n: 30 })}</option>
+                  <option value="0">{t('settings.safety.off', 'Off')}</option>
+                </select>
+              </label>
+              <label className="srow">
+                <span className="slabel">{t('settings.safety.cloud_confirm', 'Cloud Mode periodic safety check')}</span>
+                <select
+                  value={String(settings.safety_cloud_confirm_minutes ?? 45)}
+                  onChange={(e) => update('safety_cloud_confirm_minutes', parseInt(e.target.value, 10) || 0)}
+                >
+                  <option value="30">{t('settings.safety.minutes_n', '{n} min', { n: 30 })}</option>
+                  <option value="45">{t('settings.safety.minutes_n_rec', '{n} min (Recommended)', { n: 45 })}</option>
+                  <option value="60">{t('settings.safety.minutes_n', '{n} min', { n: 60 })}</option>
+                  <option value="0">{t('settings.safety.off', 'Off')}</option>
+                </select>
               </label>
             </SettingsSection>
             <SettingsSection

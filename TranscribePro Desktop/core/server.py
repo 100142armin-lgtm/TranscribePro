@@ -2297,6 +2297,10 @@ async def ws_stream(ws: WebSocket):
                         await translation_manager.start_send(
                             settings.last_send_source_lang, settings.last_send_target_lang)
                     send_status("send")
+                elif cmd == "stop_all":
+                    await translation_manager.stop_all()
+                    send_status("receive")
+                    send_status("send")
                 elif cmd == "toggle_all":
                     if translation_manager.receive_pipeline or translation_manager.send_microphone_running:
                         await translation_manager.stop_all()

@@ -36,7 +36,7 @@ for _dir in (CONFIG_DIR, LOGS_DIR, RECORDINGS_DIR, MODELS_DIR):
         _dir.mkdir(parents=True, exist_ok=True)
     except OSError:
         pass
-APP_VERSION = "2.0.1"
+APP_VERSION = "2.1.0"
 APP_NAME = "TranscribePro"
 # GitHub owner/repo for default update + support links (override with TRANSCRIBEPRO_GITHUB_REPO).
 GITHUB_REPO = (os.getenv("TRANSCRIBEPRO_GITHUB_REPO") or "100142armin-lgtm/TranscribePro").strip().strip("/")
@@ -531,6 +531,50 @@ class Settings(BaseSettings):
     automation_webhook_url: str = Field(default="")
     # Hard cap on transcript characters sent to the LLM per run.
     automation_max_transcript_chars: int = Field(default=20000)
+
+    # Recording safety guard (3-layer defense against forgotten Cloud capture):
+    # - safety_capsule_enabled: always-on-top mini pill with one-click Stop while active
+    # - safety_cloud_silence_minutes: auto-stop Cloud streams after N silent minutes (0 = off)
+    # - safety_private_silence_minutes: auto-stop Private streams after N silent minutes (0 = off)
+    # - safety_cloud_confirm_minutes: periodic confirmation while Cloud stays active (0 = off)
+    safety_capsule_enabled: bool = Field(default=True)
+    safety_cloud_silence_minutes: int = Field(default=3)
+    safety_private_silence_minutes: int = Field(default=10)
+    safety_cloud_confirm_minutes: int = Field(default=45)
+
+    @field_validator("safety_capsule_enabled", mode="before")
+    @classmethod
+    def _normalize_safety_capsule_enabled(cls, value):
+        if isinstance(value, str):
+            return value.strip().lower() in ("1", "true", "yes", "on")
+        return bool(value)
+
+    @field_validator("safety_cloud_silence_minutes", mode="before")
+    @classmethod
+    def _normalize_safety_cloud_silence_minutes(cls, value):
+        try:
+            n = int(value)
+        except (TypeError, ValueError):
+            return 3
+        return max(0, min(60, n))
+
+    @field_validator("safety_private_silence_minutes", mode="before")
+    @classmethod
+    def _normalize_safety_private_silence_minutes(cls, value):
+        try:
+            n = int(value)
+        except (TypeError, ValueError):
+            return 10
+        return max(0, min(120, n))
+
+    @field_validator("safety_cloud_confirm_minutes", mode="before")
+    @classmethod
+    def _normalize_safety_cloud_confirm_minutes(cls, value):
+        try:
+            n = int(value)
+        except (TypeError, ValueError):
+            return 45
+        return max(0, min(240, n))
 
 
 def _load_json_settings():

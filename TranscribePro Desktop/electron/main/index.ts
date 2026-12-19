@@ -26,6 +26,7 @@ import { trayManager } from './tray'
 import { hotkeyManager } from './hotkeys'
 import { subtitleWindowManager } from './subtitle-window'
 import { phraseWindowManager } from './phrase-window'
+import { recordingCapsuleWindowManager } from './recording-capsule-window'
 import { setupAutoUpdater } from './updater'
 import { getCompletedUpdate, recordLaunchedVersion } from './update-completion'
 import {
@@ -151,6 +152,7 @@ function createMainWindow(): void {
   mainWindow.on('closed', () => {
     subtitleWindowManager.destroy()
     phraseWindowManager.destroy()
+    recordingCapsuleWindowManager.destroy()
     mainWindow = null
   })
 
@@ -229,6 +231,54 @@ function setupIPC(): void {
   })
   ipcMain.on('phrase-window-always-on-top', (event, flag: boolean) => {
     if (isTrustedWindowSender(event) && typeof flag === 'boolean') phraseWindowManager.setAlwaysOnTop(flag)
+  })
+
+  // Recording safety capsule (Defense 2) & safety alert window attention
+  ipcMain.on('recording-capsule-update', (event, data: unknown) => {
+    if (!isTrustedWindowSender(event) || event.sender !== mainWindow?.webContents) return
+    if (!data || typeof data !== 'object') return
+    const payload = data as Record<string, unknown>
+    recordingCapsuleWindowManager.update({
+      active: Boolean(payload.active),
+      offlineMode: Boolean(payload.offlineMode),
+      receiving: Boolean(payload.receiving),
+      sending: Boolean(payload.sending),
+      enabled: payload.enabled !== false,
+    })
+  })
+  ipcMain.on('recording-capsule-ready', (event) => {
+    if (isTrustedWindowSender(event) && recordingCapsuleWindowManager.owns(event.sender)) {
+      recordingCapsuleWindowManager.pushState()
+    }
+  })
+  ipcMain.on('recording-capsule-stop', (event) => {
+    if (!isTrustedWindowSender(event) || !recordingCapsuleWindowManager.owns(event.sender)) return
+    if (mainWindow && !mainWindow.isDestroyed()) {
+      mainWindow.webContents.send('recording-capsule-action', 'stop_all')
+    }
+  })
+  ipcMain.on('recording-capsule-focus-main', (event) => {
+    if (!isTrustedWindowSender(event) || !recordingCapsuleWindowManager.owns(event.sender)) return
+    if (mainWindow && !mainWindow.isDestroyed()) {
+      if (mainWindow.isMinimized()) mainWindow.restore()
+      mainWindow.show()
+      mainWindow.focus()
+    }
+  })
+  ipcMain.on('safety-alert-attention', (event) => {
+    if (!isTrustedWindowSender(event) || event.sender !== mainWindow?.webContents) return
+    if (mainWindow && !mainWindow.isDestroyed()) {
+      if (mainWindow.isMinimized()) mainWindow.restore()
+      mainWindow.show()
+      mainWindow.setAlwaysOnTop(true)
+      mainWindow.focus()
+      mainWindow.flashFrame(true)
+      setTimeout(() => {
+        if (mainWindow && !mainWindow.isDestroyed()) {
+          mainWindow.setAlwaysOnTop(false)
+        }
+      }, 600)
+    }
   })
 
  // Floating window font size
@@ -446,6 +496,7 @@ app.on('before-quit', (event) => {
  // Close
   subtitleWindowManager.destroy()
   phraseWindowManager.destroy()
+  recordingCapsuleWindowManager.destroy()
 
   // Stop Python Daemon
   await pythonDaemon.stop()

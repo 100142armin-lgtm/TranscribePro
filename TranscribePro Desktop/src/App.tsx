@@ -27,6 +27,16 @@ import { PhrasesPage } from './features/phrases/PhrasesPage'
 import { SettingsPage } from './pages/SettingsPage'
 import { AppUpdateNotice } from './components/AppUpdateNotice'
 import { StartupPrivacyNoticeModal } from './components/StartupPrivacyNoticeModal'
+import { RecordingSafetyModal, type RecordingSafetyAlertState } from './components/RecordingSafetyModal'
+import {
+  DEFAULT_SAFETY_GUARD_CONFIG,
+  SAFETY_SPEECH_RMS_THRESHOLD,
+  SAFETY_SPIKE_WINDOW_MS,
+  evaluateSafetyGuard,
+  normalizeSafetyConfig,
+  type SafetyAlertReason,
+  type SafetyGuardConfig,
+} from './shared/recordingSafetyGuard'
 import { ByoSupportPage } from './pages/ByoSupportPage'
 import { StatsPage } from './pages/StatsPage'
 import { APP_DISPLAY_NAME, APP_VERSION } from './shared/product'
@@ -301,7 +311,16 @@ const AppShell: React.FC = () => {
   const [startupNoticeOpen, setStartupNoticeOpen] = useState(false)
   const [startupOfflineMode, setStartupOfflineMode] = useState<boolean | null>(null)
   const [privateSwitchNonce, setPrivateSwitchNonce] = useState(0)
+  const [offlineMode, setOfflineMode] = useState(false)
+  const [safetyConfig, setSafetyConfig] = useState<SafetyGuardConfig>(DEFAULT_SAFETY_GUARD_CONFIG)
+  const [safetyAlert, setSafetyAlert] = useState<RecordingSafetyAlertState | null>(null)
   const startupNoticeShownRef = useRef(false)
+  const lastActivityAtRef = useRef<number>(Date.now())
+  const lastVolumeSpikeAtRef = useRef<number>(0)
+  const lastCloudConfirmAtRef = useRef<number>(Date.now())
+  const activeAlertReasonRef = useRef<SafetyAlertReason | null>(null)
+  const activeAlertStartedAtRef = useRef<number | null>(null)
+  const pendingPrivateSwitchAfterStopRef = useRef(false)
   // Support page for BYO keeps the main chrome (sidebar); settings is full workspace.
   const isSettingsWorkspace = Boolean(matchPath('/settings', location.pathname))
   const { t, setLocale } = useTranslation()
@@ -400,7 +419,25 @@ const AppShell: React.FC = () => {
   }, [])
   const handleDaemonEvent = useCallback((event: WSEvent) => {
     window.dispatchEvent(new CustomEvent('transcribepro-ws', { detail: event }))
+    if (event.type === 'volume') {
+      const level = Number(event.data?.value ?? 0)
+      if (Number.isFinite(level) && level >= SAFETY_SPEECH_RMS_THRESHOLD) {
+        const now = Date.now()
+        if (now - lastVolumeSpikeAtRef.current <= SAFETY_SPIKE_WINDOW_MS) {
+          lastActivityAtRef.current = now
+        }
+        lastVolumeSpikeAtRef.current = now
+      }
+      return
+    }
+    if (event.type === 'asr_partial') {
+      lastActivityAtRef.current = Date.now()
+      return
+    }
     if (event.type === 'speech_output') {
+      if (event.data.status === 'playing' || event.data.status === 'played') {
+        lastActivityAtRef.current = Date.now()
+      }
       const dir: Direction = event.data.direction === 'receive' ? 'receive' : 'send'
       if (dir === 'send') setSpeechOutput(event.data)
       const map = liveSubtitleMaps.current[dir]
@@ -461,6 +498,7 @@ const AppShell: React.FC = () => {
       )
     }
     if (event.type === 'translation') {
+      lastActivityAtRef.current = Date.now()
       const result = event.data as TranslationResult
       const direction = result.direction as Direction
       const map = liveSubtitleMaps.current[direction]
@@ -536,7 +574,10 @@ const AppShell: React.FC = () => {
         const allowed = ['zh', 'en', 'ja', 'ko', 'fr', 'es']
         if (allowed.includes(lang)) setLocale(lang as any)
         setShowSidebarLabels(data.sidebar_show_labels ?? false)
-        setStartupOfflineMode(Boolean(data.offline_mode))
+        const isOffline = Boolean(data.offline_mode)
+        setOfflineMode(isOffline)
+        setStartupOfflineMode(isOffline)
+        setSafetyConfig(normalizeSafetyConfig(data))
         if (!startupNoticeShownRef.current) {
           startupNoticeShownRef.current = true
           setStartupNoticeOpen(true)
@@ -553,6 +594,126 @@ const AppShell: React.FC = () => {
     window.addEventListener('sidebar-labels-change', handleSidebarLabels)
     return () => window.removeEventListener('sidebar-labels-change', handleSidebarLabels)
   }, [])
+
+  useEffect(() => {
+    const onOfflineChange = (event: Event) => {
+      const next = Boolean((event as CustomEvent<boolean>).detail)
+      setOfflineMode(next)
+      setStartupOfflineMode(next)
+      lastCloudConfirmAtRef.current = Date.now()
+      if (next && activeAlertReasonRef.current === 'cloud_duration') {
+        activeAlertReasonRef.current = null
+        activeAlertStartedAtRef.current = null
+        setSafetyAlert(null)
+      }
+    }
+    const onSafetySettings = (event: Event) => {
+      const detail = (event as CustomEvent<Partial<SafetyGuardConfig>>).detail
+      if (detail && typeof detail === 'object') {
+        setSafetyConfig((prev) => ({ ...prev, ...detail }))
+      }
+    }
+    window.addEventListener('offline-mode-change', onOfflineChange)
+    window.addEventListener('safety-settings-change', onSafetySettings)
+    return () => {
+      window.removeEventListener('offline-mode-change', onOfflineChange)
+      window.removeEventListener('safety-settings-change', onSafetySettings)
+    }
+  }, [])
+
+  const anyStreamRunning = streamStatus.receive.running || streamStatus.send.running
+  const prevAnyStreamRunningRef = useRef(false)
+
+  // Defense 2: keep the always-on-top recording capsule synced with live stream & mode state.
+  useEffect(() => {
+    window.electronAPI?.updateRecordingCapsule?.({
+      active: anyStreamRunning,
+      offlineMode,
+      receiving: streamStatus.receive.running,
+      sending: streamStatus.send.running,
+      enabled: safetyConfig.capsuleEnabled,
+    })
+  }, [anyStreamRunning, offlineMode, streamStatus.receive.running, streamStatus.send.running, safetyConfig.capsuleEnabled])
+
+  // Track start/stop transitions for Defense 1 & Defense 3 timers and post-stop Private switch.
+  useEffect(() => {
+    const wasRunning = prevAnyStreamRunningRef.current
+    prevAnyStreamRunningRef.current = anyStreamRunning
+    if (anyStreamRunning && !wasRunning) {
+      const now = Date.now()
+      lastActivityAtRef.current = now
+      lastVolumeSpikeAtRef.current = 0
+      lastCloudConfirmAtRef.current = now
+      activeAlertReasonRef.current = null
+      activeAlertStartedAtRef.current = null
+      setSafetyAlert((curr) => (curr?.mode === 'stopped' ? null : curr))
+    } else if (!anyStreamRunning && wasRunning) {
+      activeAlertReasonRef.current = null
+      activeAlertStartedAtRef.current = null
+      setSafetyAlert((curr) => (curr?.mode === 'countdown' ? null : curr))
+      if (pendingPrivateSwitchAfterStopRef.current) {
+        pendingPrivateSwitchAfterStopRef.current = false
+        const onConsole = location.pathname === '/' || location.pathname === '/send'
+        if (!onConsole) navigate('/')
+        setPrivateSwitchNonce((n) => n + 1)
+      }
+    }
+  }, [anyStreamRunning, location.pathname, navigate])
+
+  // Defense 1 (silence auto-stop) & Defense 3 (45-min Cloud confirmation) ticker.
+  useEffect(() => {
+    if (!anyStreamRunning) return
+    const timer = window.setInterval(() => {
+      const now = Date.now()
+      const verdict = evaluateSafetyGuard({
+        nowMs: now,
+        active: true,
+        offlineMode,
+        lastActivityAtMs: lastActivityAtRef.current,
+        lastCloudConfirmAtMs: lastCloudConfirmAtRef.current,
+        activeAlertReason: activeAlertReasonRef.current,
+        activeAlertStartedAtMs: activeAlertStartedAtRef.current,
+        config: safetyConfig,
+      })
+      if (verdict.kind === 'none') {
+        if (activeAlertReasonRef.current !== null) {
+          activeAlertReasonRef.current = null
+          activeAlertStartedAtRef.current = null
+          setSafetyAlert((curr) => (curr?.mode === 'countdown' ? null : curr))
+        }
+        return
+      }
+      if (verdict.kind === 'warn' && verdict.reason) {
+        const isFreshAlert = activeAlertReasonRef.current !== verdict.reason
+        if (isFreshAlert) {
+          activeAlertReasonRef.current = verdict.reason
+          activeAlertStartedAtRef.current = now
+          window.electronAPI?.bringToFrontForSafetyAlert?.()
+        }
+        setSafetyAlert({
+          mode: 'countdown',
+          reason: verdict.reason,
+          offlineMode,
+          secondsLeft: verdict.secondsLeft ?? 30,
+          thresholdMinutes: verdict.thresholdMinutes ?? 0,
+        })
+        return
+      }
+      if (verdict.kind === 'auto_stop' && verdict.reason) {
+        activeAlertReasonRef.current = null
+        activeAlertStartedAtRef.current = null
+        sendCommand({ command: 'stop_all' })
+        window.electronAPI?.bringToFrontForSafetyAlert?.()
+        setSafetyAlert({
+          mode: 'stopped',
+          reason: verdict.reason,
+          offlineMode,
+          thresholdMinutes: verdict.thresholdMinutes ?? 0,
+        })
+      }
+    }, 1000)
+    return () => window.clearInterval(timer)
+  }, [anyStreamRunning, offlineMode, safetyConfig, sendCommand])
 
   // Settings page toggled the live-captions checkbox; forward as a WS
   // command so the running pipeline (re)attaches its streaming tap
@@ -675,6 +836,14 @@ const AppShell: React.FC = () => {
     }
     const unsubTray = window.electronAPI.onTrayAction(handleAction)
     const unsubHotkey = window.electronAPI.onHotkeyAction(handleAction)
+    const unsubCapsule = window.electronAPI.onRecordingCapsuleAction?.((action) => {
+      if (action === 'stop_all') {
+        activeAlertReasonRef.current = null
+        activeAlertStartedAtRef.current = null
+        setSafetyAlert(null)
+        sendCommand({ command: 'stop_all' })
+      }
+    })
     const unsubFail = window.electronAPI.onDaemonFailed?.((info) => {
       setDaemonHardFail(info.message)
       setConnected(false)
@@ -682,6 +851,7 @@ const AppShell: React.FC = () => {
     return () => {
       unsubTray()
       unsubHotkey()
+      unsubCapsule?.()
       unsubFail?.()
     }
   }, [sendCommand])
@@ -713,7 +883,7 @@ const AppShell: React.FC = () => {
         />}
         <main className={`main-area ${location.pathname === '/' || location.pathname === '/send' ? 'main-area--console' : ''}`}>
           <AppUpdateNotice busy={
-            showOnboarding || startupNoticeOpen || streamStatus.receive.running || streamStatus.send.running
+            showOnboarding || startupNoticeOpen || Boolean(safetyAlert) || streamStatus.receive.running || streamStatus.send.running
             || ['queued', 'synthesizing', 'playing'].includes(speechOutput?.status || '')
           } />
           {(!connected || daemonHardFail) && (
@@ -786,6 +956,33 @@ const AppShell: React.FC = () => {
           }}
         />
       )}
+      <RecordingSafetyModal
+        alert={safetyAlert}
+        onStopNow={() => {
+          activeAlertReasonRef.current = null
+          activeAlertStartedAtRef.current = null
+          setSafetyAlert(null)
+          sendCommand({ command: 'stop_all' })
+        }}
+        onContinue={() => {
+          const now = Date.now()
+          lastActivityAtRef.current = now
+          if (safetyAlert?.reason === 'cloud_duration') {
+            lastCloudConfirmAtRef.current = now
+          }
+          activeAlertReasonRef.current = null
+          activeAlertStartedAtRef.current = null
+          setSafetyAlert(null)
+        }}
+        onStopAndSwitchPrivate={() => {
+          activeAlertReasonRef.current = null
+          activeAlertStartedAtRef.current = null
+          setSafetyAlert(null)
+          pendingPrivateSwitchAfterStopRef.current = true
+          sendCommand({ command: 'stop_all' })
+        }}
+        onDismissStopped={() => setSafetyAlert(null)}
+      />
     </div>
   )
 }
@@ -796,11 +993,13 @@ import { FeedbackProvider, useFeedback } from './components/AppFeedback'
 import { AboutDialog } from './components/AboutDialog'
 import { I18nProvider, useTranslation, Locale } from './i18n'
 import { SubtitleWindowPage } from './pages/SubtitleWindowPage'
+import { RecordingCapsulePage } from './pages/RecordingCapsulePage'
 
 const AppContent: React.FC = () => {
   const location = useLocation()
   const isSubtitle = Boolean(matchPath('/subtitle', location.pathname))
   const isPhrasesPopout = Boolean(matchPath('/phrases-popout', location.pathname))
+  const isRecordingCapsule = Boolean(matchPath('/recording-capsule', location.pathname))
 
   if (isSubtitle) {
     return (
@@ -813,6 +1012,13 @@ const AppContent: React.FC = () => {
     return (
       <Routes>
         <Route path="/phrases-popout" element={<PhrasesPage popout />} />
+      </Routes>
+    )
+  }
+  if (isRecordingCapsule) {
+    return (
+      <Routes>
+        <Route path="/recording-capsule" element={<RecordingCapsulePage />} />
       </Routes>
     )
   }

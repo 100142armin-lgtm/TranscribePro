@@ -187,6 +187,10 @@ export interface AppSettings {
   speaker_embedding_model: 'eres2net_base' | 'titanet_small' | string
   app_theme: 'light' | 'dark' | 'system'
   sidebar_show_labels: boolean
+  safety_capsule_enabled?: boolean
+  safety_cloud_silence_minutes?: number
+  safety_private_silence_minutes?: number
+  safety_cloud_confirm_minutes?: number
 
   [key: string]: any
 }
@@ -374,6 +378,14 @@ export interface ElectronAPI {
   onSubtitleSettings: (cb: (data: Record<string, unknown>) => void) => () => void
   onSubtitleSettingsRequest: (cb: (data: Record<string, unknown>) => void) => () => void
 
+  updateRecordingCapsule?: (state: RecordingCapsuleState) => void
+  requestRecordingCapsuleState?: () => void
+  onRecordingCapsuleState?: (cb: (state: RecordingCapsuleState) => void) => () => void
+  stopRecordingFromCapsule?: () => void
+  focusMainWindowFromCapsule?: () => void
+  onRecordingCapsuleAction?: (cb: (action: 'stop_all') => void) => () => void
+  bringToFrontForSafetyAlert?: () => void
+
   checkForAppUpdate?: () => Promise<{ ok: boolean; message?: string; version?: string }>
   installAppUpdate?: () => Promise<{ ok: boolean }>
   getCompletedAppUpdate?: () => Promise<string | null>
@@ -410,6 +422,14 @@ export interface RecordingInfo {
   session_id?: string
   /** True when duration≈0 or file is tiny/unreadable */
   suspect?: boolean
+}
+
+export interface RecordingCapsuleState {
+  active: boolean
+  offlineMode: boolean
+  receiving: boolean
+  sending: boolean
+  enabled: boolean
 }
 
 declare global {

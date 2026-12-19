@@ -6,7 +6,7 @@
  */
 
 import { contextBridge, ipcRenderer } from 'electron'
-import type { AppUpdateStatus, Direction, FloatingSubtitle, FloatingSubtitles } from '../../src/types'
+import type { AppUpdateStatus, Direction, FloatingSubtitle, FloatingSubtitles, RecordingCapsuleState } from '../../src/types'
 
 let cachedDaemonToken = ''
 
@@ -180,6 +180,31 @@ const api = {
     const handler = (_event: Electron.IpcRendererEvent, data: Record<string, unknown>) => callback(data)
     ipcRenderer.on('subtitle-settings-request', handler)
     return () => ipcRenderer.removeListener('subtitle-settings-request', handler)
+  },
+  updateRecordingCapsule: (state: RecordingCapsuleState) => {
+    ipcRenderer.send('recording-capsule-update', state)
+  },
+  requestRecordingCapsuleState: () => {
+    ipcRenderer.send('recording-capsule-ready')
+  },
+  onRecordingCapsuleState: (callback: (state: RecordingCapsuleState) => void) => {
+    const handler = (_event: Electron.IpcRendererEvent, state: RecordingCapsuleState) => callback(state)
+    ipcRenderer.on('recording-capsule-state', handler)
+    return () => ipcRenderer.removeListener('recording-capsule-state', handler)
+  },
+  stopRecordingFromCapsule: () => {
+    ipcRenderer.send('recording-capsule-stop')
+  },
+  focusMainWindowFromCapsule: () => {
+    ipcRenderer.send('recording-capsule-focus-main')
+  },
+  onRecordingCapsuleAction: (callback: (action: 'stop_all') => void) => {
+    const handler = (_event: Electron.IpcRendererEvent, action: 'stop_all') => callback(action)
+    ipcRenderer.on('recording-capsule-action', handler)
+    return () => ipcRenderer.removeListener('recording-capsule-action', handler)
+  },
+  bringToFrontForSafetyAlert: () => {
+    ipcRenderer.send('safety-alert-attention')
   },
 }
 

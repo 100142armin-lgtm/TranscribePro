@@ -1,6 +1,6 @@
 {
   "name": "transcribepro-desktop",
-  "version": "2.0.1",
+  "version": "2.1.0",
   "description": "TranscribePro - Real-time Speech Transcription and Translation",
   "author": "TranscribePro",
   "main": "dist-electron/electron/main/index.js",

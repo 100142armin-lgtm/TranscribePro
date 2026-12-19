@@ -175,6 +175,7 @@ export const PrivateModeModal: React.FC<PrivateModeModalProps> = ({
       // 6) Prepare offline neural voice pack(s) silently in background (never block the modal).
       void api.prepareOfflineTts().catch(() => {})
       onModeChanged(true)
+      window.dispatchEvent(new CustomEvent('offline-mode-change', { detail: true }))
       setReadyNotice(t('private_mode.ready_success', 'Private Mode is ready! All speech and translation now run 100% locally on this computer. You can start speaking now.'))
       await refresh()
     } catch (err: any) {
@@ -192,6 +193,7 @@ export const PrivateModeModal: React.FC<PrivateModeModalProps> = ({
     try {
       await api.updateSettings({ offline_mode: false })
       onModeChanged(false)
+      window.dispatchEvent(new CustomEvent('offline-mode-change', { detail: false }))
       onClose()
     } catch (err: any) {
       setErrorText(err?.message || t('private_mode.switch_failed', 'Could not switch mode'))

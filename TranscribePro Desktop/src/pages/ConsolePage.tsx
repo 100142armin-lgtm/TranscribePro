@@ -614,6 +614,7 @@ export const ConsolePage: React.FC<ConsolePageProps> = ({
       if (!targetOffline) {
         await api.updateSettings({ offline_mode: false })
         setOfflineMode(false)
+        window.dispatchEvent(new CustomEvent('offline-mode-change', { detail: false }))
         void runConnectivityCheck()
         pushToast({
           variant: 'info',
@@ -651,6 +652,7 @@ export const ConsolePage: React.FC<ConsolePageProps> = ({
         tts_engine: 'sherpa',
       })
       setOfflineMode(true)
+      window.dispatchEvent(new CustomEvent('offline-mode-change', { detail: true }))
       void runConnectivityCheck()
       pushToast({
         variant: 'info',
