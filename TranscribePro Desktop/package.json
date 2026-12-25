@@ -24,11 +24,11 @@
     "icons": "python scripts/generate-app-icons.py"
   },
   "dependencies": {
-    "electron-updater": "^6.8.9",
-    "opencc-js": "^1.4.1",
+    "electron-updater": "^6.8.11",
+    "opencc-js": "^1.4.2",
     "react": "^18.3.1",
     "react-dom": "^18.3.1",
-    "react-router-dom": "^7.18.5",
+    "react-router-dom": "^7.18.8",
     "react-window": "^1.8.10"
   },
   "devDependencies": {
@@ -41,10 +41,10 @@
     "electron": "^44.10.2",
     "electron-builder": "^26.17.0",
     "typescript": "^5.5.4",
-    "vite": "^8.3.7",
-    "vite-plugin-electron": "^1.1.2",
+    "vite": "^8.4.5",
+    "vite-plugin-electron": "^1.2.0",
     "vite-plugin-electron-renderer": "^1.0.0",
-    "vitest": "^5.0.3",
+    "vitest": "^5.1.2",
     "wait-on": "^7.2.0"
   },
   "overrides": {
