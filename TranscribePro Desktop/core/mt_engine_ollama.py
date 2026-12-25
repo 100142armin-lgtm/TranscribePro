@@ -1,8 +1,21 @@
+import re
+import time
+
 import httpx
 from loguru import logger
 from config import settings
 from core.mt_engine_base import MTEngine
 from core.provider_http import provider_post, provider_url
+
+
+_THINK_BLOCK_RE = re.compile(r"<think>.*?</think>", re.IGNORECASE | re.DOTALL)
+_UNCLOSED_THINK_RE = re.compile(r"<think>.*$", re.IGNORECASE | re.DOTALL)
+
+
+def _strip_reasoning_tags(text: str) -> str:
+    cleaned = _THINK_BLOCK_RE.sub("", text or "")
+    cleaned = _UNCLOSED_THINK_RE.sub("", cleaned)
+    return cleaned.strip()
 
 
 OLLAMA_MT_OPTIONS = {
@@ -52,10 +65,15 @@ class OllamaEngine(MTEngine):
         self.model = model
         self.base_url = settings.ollama_base_url or "http://localhost:11434"
         self._available = None
+        self._available_checked_at = 0.0
 
     def _check_availability(self):
-        if self._available is not None:
-            return self._available
+        now = time.monotonic()
+        if self._available is True:
+            return True
+        if self._available is False and (now - self._available_checked_at) < 3.0:
+            return False
+        self._available_checked_at = now
         try:
             base = provider_url(self.base_url).rstrip("/")
             with httpx.Client(timeout=2, trust_env=base.startswith("https://"), follow_redirects=False) as client:
@@ -90,6 +108,7 @@ class OllamaEngine(MTEngine):
             "model": self.model,
             "messages": [{"role": "system", "content": system_prompt}],
             "stream": False,
+            "think": False,
             "keep_alive": OLLAMA_KEEP_ALIVE,
             "options": dict(OLLAMA_MT_OPTIONS),
         }
@@ -112,7 +131,7 @@ class OllamaEngine(MTEngine):
                     detail or f"Ollama model '{self.model}' is not installed on this computer."
                 )
             response.raise_for_status()
-            translated = response.json().get("message", {}).get("content", "").strip()
+            translated = _strip_reasoning_tags(response.json().get("message", {}).get("content", ""))
         except httpx.TimeoutException as exc:
             raise RuntimeError(
                 f"Ollama request timed out after 60s for '{self.model}'. "

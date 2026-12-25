@@ -98,3 +98,72 @@ def test_asr_engine_rejects_unknown_local_model():
 
     s = Settings(asr_local_model="not-a-model")
     assert s.asr_local_model == "tiny"
+
+
+@pytest.mark.asyncio
+async def test_local_asr_falls_back_to_cpu_and_retries_on_cublas_runtime_error(monkeypatch):
+    """Reproduces the exact Windows runtime failure when cublas64_12.dll is missing."""
+    from config import settings
+    from core.asr_engine import ASRManager
+
+    manager = ASRManager()
+    monkeypatch.setattr(settings, "asr_engine", "local")
+    monkeypatch.setattr(settings, "asr_local_model", "small")
+    monkeypatch.setattr(settings, "asr_local_device", "cuda")
+    monkeypatch.setattr(settings, "asr_local_compute_type", "int8")
+    monkeypatch.setattr(manager, "_glossary_prompt", lambda: "")
+
+    class FakeSegment:
+        text = "hello from cpu fallback"
+
+    class FakeInfo:
+        language = "en"
+
+    class BrokenCudaModel:
+        def transcribe(self, audio, **kwargs):
+            raise RuntimeError("Library cublas64_12.dll is not found or cannot be loaded")
+
+    class WorkingCpuModel:
+        def transcribe(self, audio, **kwargs):
+            return [FakeSegment()], FakeInfo()
+
+    calls = []
+
+    def fake_ensure():
+        calls.append(manager._cuda_disabled)
+        return WorkingCpuModel() if manager._cuda_disabled else BrokenCudaModel()
+
+    monkeypatch.setattr(manager, "_ensure_local_model", fake_ensure)
+
+    audio = np.ones(16000, dtype=np.float32) * 0.1
+    text, lang, provider = await manager.transcribe(audio, sample_rate=16000, language="en")
+    assert text == "hello from cpu fallback"
+    assert lang == "en"
+    assert provider == "local:small"
+    assert manager._cuda_disabled is True
+    assert calls == [False, True]
+
+
+def test_ensure_local_model_uses_cpu_when_cuda12_preflight_fails(monkeypatch):
+    import sys
+    from types import SimpleNamespace
+    from config import settings
+    import core.asr_engine as asr_mod
+
+    manager = asr_mod.ASRManager()
+    monkeypatch.setattr(settings, "asr_local_model", "small")
+    monkeypatch.setattr(settings, "asr_local_device", "cuda")
+    monkeypatch.setattr(settings, "asr_local_compute_type", "float16")
+    monkeypatch.setattr(asr_mod, "_probe_windows_cuda12_dlls", lambda: False)
+
+    seen = {}
+
+    class FakeWhisperModel:
+        def __init__(self, model_size, device=None, compute_type=None, download_root=None):
+            seen.update(model_size=model_size, device=device, compute_type=compute_type)
+
+    monkeypatch.setitem(sys.modules, "faster_whisper", SimpleNamespace(WhisperModel=FakeWhisperModel))
+    model = manager._ensure_local_model()
+    assert isinstance(model, FakeWhisperModel)
+    assert seen == {"model_size": "small", "device": "cpu", "compute_type": "int8"}
+    assert manager._cuda_disabled is True

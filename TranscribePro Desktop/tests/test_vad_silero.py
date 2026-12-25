@@ -115,6 +115,17 @@ def test_energy_backend_drops_click_followed_by_silence():
     assert seen == []
 
 
+def test_energy_backend_detects_soft_laptop_microphone():
+    seen = []
+    vad = VADProcessor(min_silence_duration=0.8, on_speech_segment=seen.append, engine="energy")
+    soft_voice = np.ones(512, dtype=np.float32) * 0.008
+    for _ in range(40):
+        vad.process_audio(soft_voice)
+    for _ in range(vad.silence_threshold_frames + 2):
+        vad.process_audio(_quiet())
+    assert len(seen) == 1
+
+
 def test_silero_backend_bridges_segments(monkeypatch):
     fake = FakeSherpaVad(samples_per_segment=9600, trigger_after=3)
     monkeypatch.setattr("core.vad._try_init_silero", lambda *a, **k: fake)

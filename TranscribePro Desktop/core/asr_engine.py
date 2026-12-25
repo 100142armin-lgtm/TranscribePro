@@ -1,8 +1,11 @@
 import asyncio
+import ctypes
 import io
+import os
 import re
 import threading
 import time
+from pathlib import Path
 from typing import Any, Optional
 from urllib.parse import urlsplit
 from unicodedata import normalize
@@ -13,6 +16,82 @@ from loguru import logger
 from config import MODELS_DIR, settings
 from core.provider_http import provider_post, provider_url
 from core.zh_normalize import to_simplified
+
+
+_CUDA_DLL_DIR_HANDLES: list[Any] = []
+_CUDA_RUNTIME_PROBE_LOCK = threading.Lock()
+_CUDA_RUNTIME_PROBE_RESULT: Optional[bool] = None
+_CUDA_ERROR_TOKENS = (
+    "cublas",
+    "cudnn",
+    "cufft",
+    "cusparse",
+    "cudart",
+    "cuda",
+    "nccl",
+    "nvrtc",
+    "cannot be loaded",
+    "unsupported compute type",
+    "out of memory",
+)
+
+
+def _is_cuda_runtime_error(exc: Exception) -> bool:
+    msg = str(exc or "").lower()
+    return any(tok in msg for tok in _CUDA_ERROR_TOKENS)
+
+
+def _candidate_windows_cuda12_dirs() -> list[Path]:
+    """Return trusted local directories that may ship cublas64_12.dll (e.g. Ollama / CUDA Toolkit)."""
+    dirs: list[Path] = []
+    local_app = os.environ.get("LOCALAPPDATA") or ""
+    if local_app:
+        ollama_lib = Path(local_app) / "Programs" / "Ollama" / "lib" / "ollama"
+        dirs.append(ollama_lib / "cuda_v12")
+        dirs.append(ollama_lib)
+    program_files = os.environ.get("ProgramFiles") or r"C:\Program Files"
+    cuda_root = Path(program_files) / "NVIDIA GPU Computing Toolkit" / "CUDA"
+    if cuda_root.is_dir():
+        try:
+            for entry in sorted(cuda_root.iterdir(), reverse=True):
+                if entry.is_dir() and entry.name.lower().startswith("v12."):
+                    dirs.append(entry / "bin")
+        except OSError:
+            pass
+    return dirs
+
+
+def _probe_windows_cuda12_dlls() -> bool:
+    """Verify cublas64_12.dll is loadable on Windows before CTranslate2 attempts CUDA inference."""
+    global _CUDA_RUNTIME_PROBE_RESULT
+    if os.name != "nt":
+        return True
+    with _CUDA_RUNTIME_PROBE_LOCK:
+        if _CUDA_RUNTIME_PROBE_RESULT is not None:
+            return _CUDA_RUNTIME_PROBE_RESULT
+        try:
+            ctypes.WinDLL("cublas64_12.dll")
+            _CUDA_RUNTIME_PROBE_RESULT = True
+            return True
+        except OSError:
+            pass
+        for candidate in _candidate_windows_cuda12_dirs():
+            try:
+                if not candidate.is_dir() or candidate.is_symlink():
+                    continue
+                dll_path = candidate / "cublas64_12.dll"
+                if not dll_path.is_file() or dll_path.is_symlink():
+                    continue
+                if hasattr(os, "add_dll_directory"):
+                    _CUDA_DLL_DIR_HANDLES.append(os.add_dll_directory(str(candidate)))
+                ctypes.WinDLL("cublas64_12.dll")
+                logger.info(f"Registered CUDA 12 DLL directory for local ASR: {candidate}")
+                _CUDA_RUNTIME_PROBE_RESULT = True
+                return True
+            except OSError:
+                continue
+        _CUDA_RUNTIME_PROBE_RESULT = False
+        return False
 
 
 ASR_PROVIDER_PROMPT_MAX_BYTES = 800
@@ -93,8 +172,10 @@ class ASRManager:
     def __init__(self):
         self._local_model = None
         self._local_model_key: Optional[tuple] = None
+        self._local_model_device: str = "cpu"
         self._local_lock = threading.Lock()
         self._local_load_error: Optional[str] = None
+        self._cuda_disabled: bool = False
         # Wall-clock time of the last failed load attempt, used to
         # backoff repeated retries. ``0.0`` means "never tried".
         self._local_load_failed_at: float = 0.0
@@ -260,7 +341,6 @@ class ASRManager:
             try:
                 # hf-xet can stall indefinitely at 0 MB behind Windows proxies/VPNs.
                 # Force standard HTTP downloads with a finite per-request timeout.
-                import os
                 os.environ.setdefault("HF_HUB_DISABLE_XET", "1")
                 os.environ.setdefault("HF_HUB_DOWNLOAD_TIMEOUT", "60")
                 from faster_whisper import WhisperModel
@@ -273,28 +353,46 @@ class ASRManager:
                 raise RuntimeError(self._local_load_error) from exc
 
             MODELS_DIR.mkdir(parents=True, exist_ok=True)
+            effective_device = device
+            effective_compute = compute_type
+            if effective_device == "cuda":
+                if self._cuda_disabled or not _probe_windows_cuda12_dlls():
+                    if not self._cuda_disabled:
+                        logger.warning(
+                            f"Local ASR CUDA 12 runtime (cublas64_12.dll) not available for '{model_size}'; "
+                            "using CPU (int8) automatically."
+                        )
+                    self._cuda_disabled = True
+                    effective_device = "cpu"
+                    effective_compute = "int8"
+                elif effective_compute in ("default", "float16"):
+                    # int8 works reliably across older GTX 10/16 GPUs as well as RTX 20-50 GPUs.
+                    effective_compute = "int8"
+
             logger.info(
                 f"Loading local ASR model '{model_size}' "
-                f"(device={device}, compute_type={compute_type}, dir={MODELS_DIR})"
+                f"(device={effective_device}, compute_type={effective_compute}, dir={MODELS_DIR})"
             )
             try:
                 self._local_model = WhisperModel(
                     model_size,
-                    device=device,
-                    compute_type=compute_type,
+                    device=effective_device,
+                    compute_type=effective_compute,
                     download_root=str(MODELS_DIR),
                 )
                 self._local_model_key = key
+                self._local_model_device = effective_device
                 self._local_load_error = None
                 self._local_load_failed_at = 0.0
-                logger.info(f"Local ASR model ready: {model_size}")
+                logger.info(f"Local ASR model ready: {model_size} ({effective_device})")
                 return self._local_model
             except Exception as exc:
-                if device == "cuda":
+                if effective_device == "cuda":
                     logger.warning(
                         f"Local ASR CUDA load failed for '{model_size}' ({exc}); "
                         "falling back to CPU (int8) automatically."
                     )
+                    self._cuda_disabled = True
                     try:
                         self._local_model = WhisperModel(
                             model_size,
@@ -303,6 +401,7 @@ class ASRManager:
                             download_root=str(MODELS_DIR),
                         )
                         self._local_model_key = key
+                        self._local_model_device = "cpu"
                         self._local_load_error = None
                         self._local_load_failed_at = 0.0
                         logger.info(f"Local ASR model ready on CPU fallback: {model_size}")
@@ -318,35 +417,55 @@ class ASRManager:
 
     def _transcribe_local_sync(self, audio_data, sample_rate: int, language: Optional[str]):
         from core.zh_normalize import asr_script_prompt, normalize_chinese_text
-        model = self._ensure_local_model()
         audio, sr = self._prepare_audio(audio_data, sample_rate)
         lang = _normalize_whisper_language(language)
         glossary = self._glossary_prompt()
         script_prompt = asr_script_prompt(language)
         prompt_parts = [p for p in (script_prompt, glossary) if p]
         prompt = " ".join(prompt_parts)[:1000] or None
-        segments, info = model.transcribe(
-            audio,
-            language=lang,
-            task="transcribe",
-            vad_filter=False,
-            initial_prompt=prompt,
-            beam_size=1,
-            best_of=1,
-            condition_on_previous_text=False,
-        )
-        parts = []
-        for segment in segments:
-            no_speech = getattr(segment, "no_speech_prob", None)
-            avg_logprob = getattr(segment, "avg_logprob", None)
-            if (
-                isinstance(no_speech, (int, float)) and 0.7 < no_speech <= 1.0
-                and isinstance(avg_logprob, (int, float)) and avg_logprob < -1.0
-            ):
-                continue
-            text = (getattr(segment, "text", None) or "").strip()
-            if text:
-                parts.append(text)
+
+        parts: list[str] = []
+        info = None
+        for attempt in range(2):
+            model = self._ensure_local_model()
+            try:
+                segments, info = model.transcribe(
+                    audio,
+                    language=lang,
+                    task="transcribe",
+                    vad_filter=False,
+                    initial_prompt=prompt,
+                    beam_size=1,
+                    best_of=1,
+                    condition_on_previous_text=False,
+                )
+                parts = []
+                for segment in segments:
+                    no_speech = getattr(segment, "no_speech_prob", None)
+                    avg_logprob = getattr(segment, "avg_logprob", None)
+                    if (
+                        isinstance(no_speech, (int, float)) and 0.7 < no_speech <= 1.0
+                        and isinstance(avg_logprob, (int, float)) and avg_logprob < -1.0
+                    ):
+                        continue
+                    text = (getattr(segment, "text", None) or "").strip()
+                    if text:
+                        parts.append(text)
+                break
+            except Exception as exc:
+                configured_cuda = (settings.asr_local_device or "").strip().lower() == "cuda"
+                if attempt == 0 and not self._cuda_disabled and configured_cuda and _is_cuda_runtime_error(exc):
+                    logger.warning(
+                        f"Local ASR CUDA inference failed ({exc}); "
+                        "switching to CPU (int8) and retrying this segment."
+                    )
+                    with self._local_lock:
+                        self._cuda_disabled = True
+                        self._local_model = None
+                        self._local_model_key = None
+                        self._local_model_device = "cpu"
+                    continue
+                raise
         text = " ".join(parts).strip()
         detected = getattr(info, "language", None) or lang or "en"
         provider_label = f"local:{settings.asr_local_model or 'tiny'}"

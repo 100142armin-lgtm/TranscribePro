@@ -97,7 +97,7 @@ class EnergyBackend:
 
     def __init__(self, owner: "VADProcessor"):
         self.o = owner
-        owner.energy_threshold = 0.015
+        owner.energy_threshold = 0.005
         owner.silence_threshold_frames = int(
             (owner.min_silence_duration * owner.sample_rate) / owner.chunk_size
         )
