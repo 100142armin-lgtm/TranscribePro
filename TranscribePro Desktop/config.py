@@ -36,7 +36,7 @@ for _dir in (CONFIG_DIR, LOGS_DIR, RECORDINGS_DIR, MODELS_DIR):
         _dir.mkdir(parents=True, exist_ok=True)
     except OSError:
         pass
-APP_VERSION = "2.1.1"
+APP_VERSION = "2.2.0"
 APP_NAME = "TranscribePro"
 # GitHub owner/repo for default update + support links (override with TRANSCRIBEPRO_GITHUB_REPO).
 GITHUB_REPO = (os.getenv("TRANSCRIBEPRO_GITHUB_REPO") or "100142armin-lgtm/TranscribePro").strip().strip("/")
@@ -300,9 +300,11 @@ class Settings(BaseSettings):
     gemini_live_provider_profile: str = Field(default="")
     gemini_live_voice: str = Field(default="")
     gemini_live_strict_language: bool = Field(default=True)
+    gemini_live_strict_glossary: bool = Field(default=False)
     gemini_live_noise_gate: bool = Field(default=False)
     gemini_live_low_vad: bool = Field(default=False)
     tts_engine: str = Field(default="edge" if sys.platform == "darwin" else "local")
+    tts_sherpa_voice: str = Field(default="female")
     tts_volume: int = Field(default=100)
     tts_mute: bool = Field(default=False)
     tts_voice_edge: str = Field(default="zh-CN-XiaoxiaoNeural")
@@ -462,6 +464,22 @@ class Settings(BaseSettings):
             return v
         return "edge"
 
+    @field_validator("tts_sherpa_voice", mode="before")
+    @classmethod
+    def _normalize_tts_sherpa_voice(cls, v):
+        allowed = {
+            "female",
+            "male",
+            "pt_pt_dii",
+            "pt_pt_tugao",
+            "pt_pt_miro",
+            "pt_br_dii",
+            "pt_br_faber",
+            "pt_br_miro",
+        }
+        val = str(v or "female").strip().lower()
+        return val if val in allowed else "female"
+
     @field_validator("tts_google_voice")
     @classmethod
     def _validate_google_voice(cls, value):
@@ -541,8 +559,12 @@ class Settings(BaseSettings):
     safety_cloud_silence_minutes: int = Field(default=3)
     safety_private_silence_minutes: int = Field(default=10)
     safety_cloud_confirm_minutes: int = Field(default=45)
+    receive_chinese_privacy_guard: bool = Field(default=True)
+    acknowledged_notice_app_version: str = Field(default="")
+    acknowledged_notice_revision: str = Field(default="")
+    acknowledged_notice_at: str = Field(default="")
 
-    @field_validator("safety_capsule_enabled", mode="before")
+    @field_validator("safety_capsule_enabled", "receive_chinese_privacy_guard", mode="before")
     @classmethod
     def _normalize_safety_capsule_enabled(cls, value):
         if isinstance(value, str):

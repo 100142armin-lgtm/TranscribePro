@@ -113,6 +113,8 @@ export class RecordingCapsuleWindowManager {
     win.setBounds(geometry)
     win.setAlwaysOnTop(true, 'screen-saver')
     win.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true })
+    // Hide the floating Stop capsule during screen sharing / meeting recordings.
+    win.setContentProtection(true)
     protectWindowNavigation(win)
 
     const devServerUrl = !app.isPackaged && process.env.VITE_DEV_SERVER_URL?.replace(/\/$/, '')

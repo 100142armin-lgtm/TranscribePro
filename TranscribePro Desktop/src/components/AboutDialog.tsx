@@ -12,6 +12,7 @@ interface Props {
   open: boolean
   onClose: () => void
   onOpenSettings?: (tab?: string) => void
+  onOpenUsageNotice?: () => void
 }
 
 export function getUpdateCheckMessage(res: UpdateCheckResult, t: ReturnType<typeof useTranslation>['t']): string {
@@ -29,7 +30,7 @@ export function getUpdateCheckMessage(res: UpdateCheckResult, t: ReturnType<type
   return t('about.update_latest', 'You are on the latest version (v{version}).', { version: res.current_version || APP_VERSION })
 }
 
-export const AboutDialog: React.FC<Props> = ({ open, onClose, onOpenSettings }) => {
+export const AboutDialog: React.FC<Props> = ({ open, onClose, onOpenSettings, onOpenUsageNotice }) => {
   const { t } = useTranslation()
   const [updateMsg, setUpdateMsg] = useState('')
   const [updateBusy, setUpdateBusy] = useState(false)
@@ -149,6 +150,18 @@ export const AboutDialog: React.FC<Props> = ({ open, onClose, onOpenSettings }) 
           >
             {t('about.open_source', 'Source')}
           </button>
+          {onOpenUsageNotice && (
+            <button
+              type="button"
+              className="app-modal-btn"
+              onClick={() => {
+                onClose()
+                onOpenUsageNotice()
+              }}
+            >
+              {t('about.open_usage_notice', 'Usage notice')}
+            </button>
+          )}
           <button
             type="button"
             className="app-modal-btn"

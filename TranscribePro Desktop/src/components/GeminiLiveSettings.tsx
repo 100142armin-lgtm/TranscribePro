@@ -209,6 +209,18 @@ export function GeminiLiveSettings({ settings, onChange, onAddGemini }: GeminiLi
 
         <label
           className="srow"
+          title={t('settings.gemini_live.strict_glossary_desc', 'Searches your entire glossary database before translating. SEND speaks with your selected Live voice after matching (~0.5s extra delay); RECEIVE keeps 0-latency captions and auto-corrects missed glossary terms.')}
+        >
+          <span className="slabel">{t('settings.gemini_live.strict_glossary_label', 'Strict glossary review (full database)')}</span>
+          <input
+            type="checkbox"
+            checked={Boolean(settings.gemini_live_strict_glossary)}
+            onChange={(e) => void onChange('gemini_live_strict_glossary', e.target.checked)}
+          />
+        </label>
+
+        <label
+          className="srow"
           title={t('settings.gemini_live.noise_gate_desc', 'Mutes very faint background noise before sending audio. Turn off if soft or distant speech gets clipped.')}
         >
           <span className="slabel">{t('settings.gemini_live.noise_gate_label', 'Suppress ambient noise (Noise Gate)')}</span>

@@ -28,6 +28,22 @@ import { SettingsPage } from './pages/SettingsPage'
 import { AppUpdateNotice } from './components/AppUpdateNotice'
 import { StartupPrivacyNoticeModal } from './components/StartupPrivacyNoticeModal'
 import { RecordingSafetyModal, type RecordingSafetyAlertState } from './components/RecordingSafetyModal'
+import { UsageNoticeModal } from './components/UsageNoticeModal'
+import { USAGE_NOTICE_REVISION, shouldShowUsageNotice } from './shared/usageNotice'
+import {
+  markCopyProgressForDirection,
+  resetDirectionSessionState,
+  setLastSessionForDirection,
+  setLiveSubtitlesForDirection,
+  setSpeechOutputState,
+  setStreamStatusForDirection,
+  useCopyProgress,
+  useIsAppBusy,
+  useLastSessions,
+  useLiveSubtitles,
+  useSpeechOutput,
+  useStreamStatus,
+} from './shared/liveSessionStore'
 import {
   DEFAULT_SAFETY_GUARD_CONFIG,
   SAFETY_SPEECH_RMS_THRESHOLD,
@@ -46,7 +62,7 @@ import {
   consumeBufferedSpeechStatus,
   type SpeechStatus,
 } from './shared/speechStatusBuffer'
-import { isResumeDivider, type ResumableSession } from './shared/sessionResume'
+import { isResumeDivider } from './shared/sessionResume'
 import { upsertBoundedSubtitle } from './shared/subtitleBuffer'
 import {
   BookIcon, ChatIcon, LogoIcon, RecordIcon, HistoryIcon, SettingsIcon,
@@ -54,7 +70,7 @@ import {
 } from './components/Icons'
 import { useWebSocket } from './hooks/useWebSocket'
 import { api } from './api/client'
-import type { Direction, StatusData, WSEvent, SubtitleEntry, SubtitleCopyProgress, TranslationResult, SpeechOutputData } from './types'
+import type { Direction, StatusData, WSEvent, SubtitleEntry, TranslationResult } from './types'
 
 /* () */
 const TitleBar: React.FC = () => {
@@ -110,9 +126,10 @@ interface SidebarProps {
   connected: boolean
   onRestartDaemon: () => void
   showLabels: boolean
+  onOpenUsageNotice: () => void
 }
 
-const Sidebar: React.FC<SidebarProps> = ({ currentPath, onNavigate, connected, onRestartDaemon, showLabels }) => {
+const Sidebar: React.FC<SidebarProps> = ({ currentPath, onNavigate, connected, onRestartDaemon, showLabels, onOpenUsageNotice }) => {
   const { t, locale, setLocale } = useTranslation()
   const { toast } = useFeedback()
   const [localMenuOpen, setLocalMenuOpen] = useState(false)
@@ -293,10 +310,53 @@ const Sidebar: React.FC<SidebarProps> = ({ currentPath, onNavigate, connected, o
       open={aboutOpen}
       onClose={() => setAboutOpen(false)}
       onOpenSettings={(tab) => onNavigate(tab ? `/settings?tab=${tab}` : '/settings')}
+      onOpenUsageNotice={onOpenUsageNotice}
     />
   </div>
   )
 }
+
+interface ConsoleRouteProps {
+  streamType: Direction
+  sendCommand: (data: Record<string, any>) => void
+  onCopyProgress: (direction: Direction, scope: number, through: number) => void
+  onRetryTranslation: (direction: Direction, part: SubtitleEntry) => Promise<void>
+  subtitleSplitView: boolean
+  onToggleSubtitleSplitView: () => void
+  privateSwitchNonce: number
+}
+
+const ConsoleRoute: React.FC<ConsoleRouteProps> = React.memo(({
+  streamType,
+  sendCommand,
+  onCopyProgress,
+  onRetryTranslation,
+  subtitleSplitView,
+  onToggleSubtitleSplitView,
+  privateSwitchNonce,
+}) => {
+  const streamStatus = useStreamStatus()
+  const speechOutput = useSpeechOutput()
+  const subtitleEntries = useLiveSubtitles()
+  const lastSessions = useLastSessions()
+  const copyProgress = useCopyProgress()
+  return (
+    <ConsolePage
+      streamType={streamType}
+      streamStatus={streamStatus}
+      speechOutput={speechOutput}
+      sendCommand={sendCommand}
+      subtitleEntries={subtitleEntries}
+      lastSessions={lastSessions}
+      copyProgress={copyProgress}
+      onCopyProgress={onCopyProgress}
+      onRetryTranslation={onRetryTranslation}
+      subtitleSplitView={subtitleSplitView}
+      onToggleSubtitleSplitView={onToggleSubtitleSplitView}
+      privateSwitchNonce={privateSwitchNonce}
+    />
+  )
+})
 
 const AppShell: React.FC = () => {
   const navigate = useNavigate()
@@ -308,10 +368,14 @@ const AppShell: React.FC = () => {
   const [diagHint, setDiagHint] = useState('')
   const [showSidebarLabels, setShowSidebarLabels] = useState(false)
   const [showOnboarding, setShowOnboarding] = useState(false)
+  const [usageNoticeMode, setUsageNoticeMode] = useState<'mandatory' | 'review' | null>(null)
+  const [previousNoticeVersion, setPreviousNoticeVersion] = useState('')
   const [startupNoticeOpen, setStartupNoticeOpen] = useState(false)
   const [startupOfflineMode, setStartupOfflineMode] = useState<boolean | null>(null)
   const [privateSwitchNonce, setPrivateSwitchNonce] = useState(0)
   const [offlineMode, setOfflineMode] = useState(false)
+  const offlineModeRef = useRef(false)
+  offlineModeRef.current = offlineMode
   const [safetyConfig, setSafetyConfig] = useState<SafetyGuardConfig>(DEFAULT_SAFETY_GUARD_CONFIG)
   const [safetyAlert, setSafetyAlert] = useState<RecordingSafetyAlertState | null>(null)
   const startupNoticeShownRef = useRef(false)
@@ -328,11 +392,11 @@ const AppShell: React.FC = () => {
     receive: { direction: 'receive', status: 'Stopped', running: false },
     send: { direction: 'send', status: 'Stopped', running: false },
   })
-  const [streamStatus, setStreamStatus] = useState(translationStatus.current)
-  const [speechOutput, setSpeechOutput] = useState<SpeechOutputData | null>(null)
+  const streamStatus = useStreamStatus()
+  const isAppBusy = useIsAppBusy()
   const [subtitleSplitView, setSubtitleSplitView] = useState(false)
-  // Keep live subtitles at app scope so navigating away from the console does
-  // not unmount the only copy of the active session's transcript.
+  // Keep live subtitles in external liveSessionStore so 50ms caption flushes
+  // only re-render ConsoleRoute and never stall SettingsPage or HistoryPage.
   const liveSubtitleMaps = useRef<Record<Direction, Map<number, SubtitleEntry>>>({
     receive: new Map(),
     send: new Map(),
@@ -340,18 +404,6 @@ const AppShell: React.FC = () => {
   const pendingSpeechStatuses = useRef<Record<Direction, Map<number, SpeechStatus>>>({
     receive: new Map(),
     send: new Map(),
-  })
-  const [liveSubtitles, setLiveSubtitles] = useState<Record<Direction, SubtitleEntry[]>>({
-    receive: [],
-    send: [],
-  })
-  const [copyProgress, setCopyProgress] = useState<Record<Direction, SubtitleCopyProgress>>({
-    receive: { scope: 0, through: 0 },
-    send: { scope: 0, through: 0 },
-  })
-  const [lastSessions, setLastSessions] = useState<Record<Direction, ResumableSession | null>>({
-    receive: null,
-    send: null,
   })
   const resumeDividerSeq = useRef(0)
   const subtitleFlushTimers = useRef<Record<Direction, number | null>>({ receive: null, send: null })
@@ -362,15 +414,13 @@ const AppShell: React.FC = () => {
         window.clearTimeout(pending)
         subtitleFlushTimers.current[direction] = null
       }
-      const next = Array.from(liveSubtitleMaps.current[direction].values())
-      setLiveSubtitles((prev) => ({ ...prev, [direction]: next }))
+      setLiveSubtitlesForDirection(direction, Array.from(liveSubtitleMaps.current[direction].values()))
       return
     }
     if (pending !== null) return
     subtitleFlushTimers.current[direction] = window.setTimeout(() => {
       subtitleFlushTimers.current[direction] = null
-      const next = Array.from(liveSubtitleMaps.current[direction].values())
-      setLiveSubtitles((prev) => ({ ...prev, [direction]: next }))
+      setLiveSubtitlesForDirection(direction, Array.from(liveSubtitleMaps.current[direction].values()))
     }, 50)
   }, [])
   useEffect(() => () => {
@@ -388,16 +438,10 @@ const AppShell: React.FC = () => {
     liveSubtitleMaps.current[direction].clear()
     pendingSpeechStatuses.current[direction].clear()
     window.electronAPI?.sendSubtitleUpdate(direction, null)
-    setLiveSubtitles((prev) => ({ ...prev, [direction]: [] }))
-    setCopyProgress((prev) => ({ ...prev, [direction]: { scope: prev[direction].scope + 1, through: 0 } }))
-    setLastSessions((prev) => (prev[direction] ? { ...prev, [direction]: null } : prev))
+    resetDirectionSessionState(direction)
   }, [])
   const markSubtitlesCopied = useCallback((direction: Direction, scope: number, through: number) => {
-    setCopyProgress((prev) => {
-      const current = prev[direction]
-      if (current.scope !== scope || through <= current.through) return prev
-      return { ...prev, [direction]: { scope, through } }
-    })
+    markCopyProgressForDirection(direction, scope, through)
   }, [])
   const retrySubtitleTranslation = useCallback(async (direction: Direction, part: SubtitleEntry) => {
     if (!part.translationFailed || !part.historyEntryId || !part.sessionId) return
@@ -408,7 +452,7 @@ const AppShell: React.FC = () => {
     const updated = { ...current, translatedText: result.text, translationFailed: false }
     map.set(part.sentenceId, updated)
     const entries = Array.from(map.values())
-    setLiveSubtitles(prev => ({ ...prev, [direction]: entries }))
+    setLiveSubtitlesForDirection(direction, entries)
     if (entries.at(-1) === updated) {
       window.electronAPI?.sendSubtitleUpdate(direction, {
         sourceText: updated.sourceText,
@@ -430,6 +474,20 @@ const AppShell: React.FC = () => {
       }
       return
     }
+    if (event.type === 'privacy_auto_stop') {
+      if (event.data?.reason === 'chinese_detected') {
+        activeAlertReasonRef.current = null
+        activeAlertStartedAtRef.current = null
+        window.electronAPI?.bringToFrontForSafetyAlert?.()
+        setSafetyAlert({
+          mode: 'stopped',
+          reason: 'chinese_detected',
+          offlineMode: false,
+          thresholdMinutes: 0,
+        })
+      }
+      return
+    }
     if (event.type === 'asr_partial') {
       lastActivityAtRef.current = Date.now()
       return
@@ -439,7 +497,7 @@ const AppShell: React.FC = () => {
         lastActivityAtRef.current = Date.now()
       }
       const dir: Direction = event.data.direction === 'receive' ? 'receive' : 'send'
-      if (dir === 'send') setSpeechOutput(event.data)
+      if (dir === 'send') setSpeechOutputState(event.data)
       const map = liveSubtitleMaps.current[dir]
       if (applySpeechOutputStatus(map, pendingSpeechStatuses.current[dir], event.data)) {
         scheduleSubtitleFlush(dir, true)
@@ -448,22 +506,19 @@ const AppShell: React.FC = () => {
     if (event.type === 'session_ended') {
       const { direction, session_id: sessionId, session_name: sessionName, sentence_count: sentenceCount } = event.data
       if (sessionId && (sentenceCount || 0) > 0) {
-        setLastSessions((prev) => ({
-          ...prev,
-          [direction]: {
-            sessionId,
-            sessionName: sessionName || '',
-            endedAt: Date.now(),
-            sentenceCount,
-          },
-        }))
+        setLastSessionForDirection(direction, {
+          sessionId,
+          sessionName: sessionName || '',
+          endedAt: Date.now(),
+          sentenceCount,
+        })
       }
     }
     if (event.type === 'status') {
       const direction = event.data.direction as Direction
       const previousStatus = translationStatus.current[direction]
       if (event.data.status === 'Running' && (!previousStatus.running || previousStatus.status === 'Stopping')) {
-        if (direction === 'send') setSpeechOutput(null)
+        if (direction === 'send') setSpeechOutputState(null)
         if (event.data.resumed) {
           const map = liveSubtitleMaps.current[direction]
           const existing = Array.from(map.values())
@@ -491,7 +546,7 @@ const AppShell: React.FC = () => {
         ...translationStatus.current,
         [event.data.direction]: event.data,
       }
-      setStreamStatus(translationStatus.current)
+      setStreamStatusForDirection(direction, event.data)
       window.electronAPI?.setTranslationStatus(
         translationStatus.current.receive.running,
         translationStatus.current.send.running,
@@ -578,9 +633,16 @@ const AppShell: React.FC = () => {
         setOfflineMode(isOffline)
         setStartupOfflineMode(isOffline)
         setSafetyConfig(normalizeSafetyConfig(data))
+        const needsMandatoryNotice = shouldShowUsageNotice(data, APP_VERSION)
+        if (needsMandatoryNotice) {
+          setPreviousNoticeVersion(String(data.acknowledged_notice_app_version || ''))
+          setUsageNoticeMode('mandatory')
+        }
         if (!startupNoticeShownRef.current) {
           startupNoticeShownRef.current = true
-          setStartupNoticeOpen(true)
+          if (!needsMandatoryNotice) {
+            setStartupNoticeOpen(true)
+          }
         }
         // Onboarding flow
         // Show first-run wizard until explicitly completed
@@ -844,6 +906,17 @@ const AppShell: React.FC = () => {
         sendCommand({ command: 'stop_all' })
       }
     })
+    const unsubPowerStop = window.electronAPI.onSystemPowerStop?.(() => {
+      activeAlertReasonRef.current = null
+      activeAlertStartedAtRef.current = null
+      sendCommand({ command: 'stop_all' })
+      setSafetyAlert({
+        mode: 'stopped',
+        reason: 'system_lock',
+        offlineMode: offlineModeRef.current,
+        thresholdMinutes: 0,
+      })
+    })
     const unsubFail = window.electronAPI.onDaemonFailed?.((info) => {
       setDaemonHardFail(info.message)
       setConnected(false)
@@ -852,21 +925,18 @@ const AppShell: React.FC = () => {
       unsubTray()
       unsubHotkey()
       unsubCapsule?.()
+      unsubPowerStop?.()
       unsubFail?.()
     }
   }, [sendCommand])
 
-  const consoleProps = {
-    streamStatus,
-    speechOutput,
+  const toggleSubtitleSplitView = useCallback(() => setSubtitleSplitView(open => !open), [])
+  const consoleRouteProps = {
     sendCommand,
-    subtitleEntries: liveSubtitles,
-    lastSessions,
-    copyProgress,
     onCopyProgress: markSubtitlesCopied,
     onRetryTranslation: retrySubtitleTranslation,
     subtitleSplitView,
-    onToggleSubtitleSplitView: () => setSubtitleSplitView(open => !open),
+    onToggleSubtitleSplitView: toggleSubtitleSplitView,
     privateSwitchNonce,
   }
 
@@ -880,11 +950,11 @@ const AppShell: React.FC = () => {
           connected={connected}
           onRestartDaemon={handleRestartDaemon}
           showLabels={showSidebarLabels}
+          onOpenUsageNotice={() => setUsageNoticeMode('review')}
         />}
         <main className={`main-area ${location.pathname === '/' || location.pathname === '/send' ? 'main-area--console' : ''}`}>
           <AppUpdateNotice busy={
-            showOnboarding || startupNoticeOpen || Boolean(safetyAlert) || streamStatus.receive.running || streamStatus.send.running
-            || ['queued', 'synthesizing', 'playing'].includes(speechOutput?.status || '')
+            showOnboarding || Boolean(usageNoticeMode) || startupNoticeOpen || Boolean(safetyAlert) || isAppBusy
           } />
           {(!connected || daemonHardFail) && (
             <div className={`conn-banner ${daemonHardFail ? 'conn-banner--danger' : ''}`} role="alert">
@@ -918,8 +988,8 @@ const AppShell: React.FC = () => {
             </div>
           )}
           <Routes>
-            <Route path="/" element={<ConsolePage {...consoleProps} streamType="receive" />} />
-            <Route path="/send" element={<ConsolePage {...consoleProps} streamType="send" />} />
+            <Route path="/" element={<ConsoleRoute {...consoleRouteProps} streamType="receive" />} />
+            <Route path="/send" element={<ConsoleRoute {...consoleRouteProps} streamType="send" />} />
             <Route path="/recordings" element={pageShell(<RecordingsPage />)} />
             <Route path="/glossary" element={pageShell(<GlossaryPage />)} />
             <Route path="/phrases" element={pageShell(<PhrasesPage />)} />
@@ -933,7 +1003,7 @@ const AppShell: React.FC = () => {
           </Routes>
         </main>
       </div>
-      {showOnboarding && (
+      {showOnboarding && usageNoticeMode !== 'mandatory' && (
         <OnboardingFlow
           onComplete={() => {
             setShowOnboarding(false)
@@ -943,7 +1013,7 @@ const AppShell: React.FC = () => {
           }}
         />
       )}
-      {startupNoticeOpen && !showOnboarding && (
+      {startupNoticeOpen && !showOnboarding && usageNoticeMode !== 'mandatory' && (
         <StartupPrivacyNoticeModal
           open
           offlineMode={startupOfflineMode}
@@ -956,6 +1026,22 @@ const AppShell: React.FC = () => {
           }}
         />
       )}
+      <UsageNoticeModal
+        open={usageNoticeMode !== null}
+        mode={usageNoticeMode || 'review'}
+        appVersion={APP_VERSION}
+        previousVersion={previousNoticeVersion}
+        onAcknowledge={async () => {
+          await api.updateSettings({
+            acknowledged_notice_app_version: APP_VERSION,
+            acknowledged_notice_revision: USAGE_NOTICE_REVISION,
+            acknowledged_notice_at: new Date().toISOString(),
+          })
+          setPreviousNoticeVersion(APP_VERSION)
+          setUsageNoticeMode(null)
+        }}
+        onCloseReview={() => setUsageNoticeMode(null)}
+      />
       <RecordingSafetyModal
         alert={safetyAlert}
         onStopNow={() => {
@@ -978,8 +1064,14 @@ const AppShell: React.FC = () => {
           activeAlertReasonRef.current = null
           activeAlertStartedAtRef.current = null
           setSafetyAlert(null)
-          pendingPrivateSwitchAfterStopRef.current = true
-          sendCommand({ command: 'stop_all' })
+          if (streamStatus.receive.running || streamStatus.send.running) {
+            pendingPrivateSwitchAfterStopRef.current = true
+            sendCommand({ command: 'stop_all' })
+          } else {
+            const onConsole = location.pathname === '/' || location.pathname === '/send'
+            if (!onConsole) navigate('/')
+            setPrivateSwitchNonce((n) => n + 1)
+          }
         }}
         onDismissStopped={() => setSafetyAlert(null)}
       />

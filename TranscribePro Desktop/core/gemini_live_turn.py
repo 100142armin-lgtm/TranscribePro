@@ -127,21 +127,38 @@ class GeminiLiveTurnAssembler:
     def process_server_content(self, content: dict) -> None:
         """Process one Gemini serverContent payload and emit transcript/audio callbacks."""
         dirty = False
-        interim = content.get("interimInputTranscription")
-        if isinstance(interim, dict) and interim.get("text"):
-            turn = self.ensure_turn()
-            turn["interim_text"] = str(interim["text"])
-            dirty = True
-
         loop_detected = False
         input_tr = content.get("inputTranscription")
         if isinstance(input_tr, dict) and input_tr.get("text"):
             turn = self.ensure_turn()
             merged_src = append_streaming_fragment(turn["original_text"], str(input_tr["text"]))
-            turn["original_text"], src_loop = collapse_streaming_repetition(merged_src)
-            turn["interim_text"] = ""
-            loop_detected = loop_detected or src_loop
+            turn["original_text"], loop_detected = collapse_streaming_repetition(merged_src)
+            # Keep only a hypothesis that still extends the newly confirmed prefix.
+            pending, confirmed = turn["interim_text"], turn["original_text"]
+            if len(pending) <= len(confirmed) or not pending.startswith(confirmed):
+                turn["interim_text"] = ""
             dirty = True
+
+        interim = content.get("interimInputTranscription")
+        if isinstance(interim, dict) and str(interim.get("text") or "").strip():
+            turn = self.ensure_turn()
+            if turn["input_kind"] != "typed":
+                # Interim frames are replaceable snapshots, never committed deltas.
+                confirmed = turn["original_text"]
+                piece = str(interim["text"]).rstrip()
+                if confirmed.startswith(piece.lstrip()):
+                    candidate = confirmed
+                elif piece.lstrip().startswith(confirmed):
+                    candidate = piece.lstrip()
+                else:
+                    candidate = append_streaming_fragment(confirmed, piece)
+                    # A shared letter across a word boundary is not a repeated word.
+                    if (len(piece) > 1 and confirmed[-1:] == piece[:1]
+                            and piece[:2].isascii() and piece[:2].isalpha()
+                            and candidate == confirmed + " " + piece[1:]):
+                        candidate = confirmed + " " + piece
+                turn["interim_text"] = candidate if candidate != confirmed else ""
+                dirty = True
 
         output_tr = content.get("outputTranscription")
         if isinstance(output_tr, dict) and output_tr.get("text"):
@@ -162,13 +179,18 @@ class GeminiLiveTurnAssembler:
 
         if (dirty or emitted_audio) and self._active_turn is not None:
             if dirty and self._on_transcript:
-                self._on_transcript(dict(self._active_turn), False)
+                snapshot = dict(self._active_turn)
+                if snapshot["interim_text"]:
+                    snapshot["original_text"] = snapshot["interim_text"]
+                self._on_transcript(snapshot, False)
             # Keep the active turn open while translated audio frames are still streaming.
             self._reset_finalize_timer()
         if loop_detected and self._on_loop_detected:
             self._on_loop_detected()
-        if content.get("turnComplete") or content.get("generationComplete"):
+        if content.get("turnComplete"):
             self.flush_turn()
+        elif content.get("generationComplete"):
+            self._on_idle()
 
     def _dispatch_audio_parts(self, model_turn: object) -> bool:
         if not isinstance(model_turn, dict):
@@ -216,7 +238,17 @@ class GeminiLiveTurnAssembler:
         if self._finalize_handle is not None:
             self._finalize_handle.cancel()
         loop = asyncio.get_running_loop()
-        self._finalize_handle = loop.call_later(1.8, self.flush_turn)
+        self._finalize_handle = loop.call_later(1.8, self._on_idle)
+
+    def _on_idle(self) -> None:
+        # Only provisional text needs a brief chance for a late ASR correction.
+        # A real turnComplete or explicit shutdown always flushes immediately.
+        if self._active_turn and self._active_turn["interim_text"]:
+            if self._finalize_handle is not None:
+                self._finalize_handle.cancel()
+            self._finalize_handle = asyncio.get_running_loop().call_later(0.35, self.flush_turn)
+        else:
+            self.flush_turn()
 
     def flush_turn(self) -> None:
         """Finalize and emit any buffered partial transcript turn."""
@@ -229,7 +261,7 @@ class GeminiLiveTurnAssembler:
         if not turn:
             return
         turn_id = turn["turn_id"]
-        original = turn["original_text"].strip() or turn["interim_text"].strip()
+        original = turn["interim_text"].strip() or turn["original_text"].strip()
         translated = turn["translated_text"].strip()
         if not original and not translated:
             if self._on_turn_closed:

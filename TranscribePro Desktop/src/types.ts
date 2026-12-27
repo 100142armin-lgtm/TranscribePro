@@ -85,6 +85,7 @@ export type WSEvent =
   | { type: 'session_ended'; data: SessionEndedData }
   | { type: 'asr_partial'; data: AsrPartialData }
   | { type: 'speech_output'; data: SpeechOutputData }
+  | { type: 'privacy_auto_stop'; data: { direction: Direction; reason: string; silence_minutes?: number } }
 
 /** Settings ( Python config.Settings) */
 export type ProviderModelType = 'text' | 'asr' | 'tts'
@@ -149,10 +150,12 @@ export interface AppSettings {
   gemini_live_provider_profile?: string
   gemini_live_voice?: string
   gemini_live_strict_language?: boolean
+  gemini_live_strict_glossary?: boolean
   gemini_live_noise_gate?: boolean
   gemini_live_low_vad?: boolean
 
   tts_engine: 'local' | 'edge' | 'openai' | 'sherpa' | 'google'
+  tts_sherpa_voice?: string
   tts_voice_edge: string
   tts_google_voice: string
   readonly tts_google_voices: { male: string[]; female: string[] }
@@ -191,6 +194,10 @@ export interface AppSettings {
   safety_cloud_silence_minutes?: number
   safety_private_silence_minutes?: number
   safety_cloud_confirm_minutes?: number
+  receive_chinese_privacy_guard?: boolean
+  acknowledged_notice_app_version?: string
+  acknowledged_notice_revision?: string
+  acknowledged_notice_at?: string
 
   [key: string]: any
 }
@@ -385,6 +392,7 @@ export interface ElectronAPI {
   focusMainWindowFromCapsule?: () => void
   onRecordingCapsuleAction?: (cb: (action: 'stop_all') => void) => () => void
   bringToFrontForSafetyAlert?: () => void
+  onSystemPowerStop?: (cb: (reason: 'lock' | 'suspend') => void) => () => void
 
   checkForAppUpdate?: () => Promise<{ ok: boolean; message?: string; version?: string }>
   installAppUpdate?: () => Promise<{ ok: boolean }>

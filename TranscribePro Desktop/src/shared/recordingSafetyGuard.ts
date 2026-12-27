@@ -27,7 +27,7 @@ export const DEFAULT_SAFETY_GUARD_CONFIG: SafetyGuardConfig = {
   cloudConfirmMinutes: 45,
 }
 
-export type SafetyAlertReason = 'silence' | 'cloud_duration'
+export type SafetyAlertReason = 'silence' | 'cloud_duration' | 'chinese_detected' | 'system_lock'
 
 export interface SafetyAlertEvaluation {
   kind: 'none' | 'warn' | 'auto_stop'

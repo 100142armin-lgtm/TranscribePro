@@ -532,19 +532,29 @@ export const SettingsPage: React.FC<SettingsPageProps> = () => {
         ? s.tts_voice_edge
         : s.tts_engine === 'openai'
           ? s.tts_openai_voice
-          : undefined
-      const language = s.tts_engine === 'google' ? 'fr'
-        : s.tts_engine === 'edge' ? (voice || '').split('-')[0] : s.last_send_target_lang || 'en'
+          : s.tts_engine === 'sherpa'
+            ? (s.tts_sherpa_voice || 'female')
+            : undefined
+      const language = s.tts_engine === 'google'
+        ? 'fr'
+        : s.tts_engine === 'edge'
+          ? ((voice || '').startsWith('pt-PT') ? 'pt-PT' : (voice || '').startsWith('pt-BR') ? 'pt-BR' : (voice || '').split('-')[0])
+          : s.tts_engine === 'sherpa'
+            ? ((voice || '').startsWith('pt_pt_') ? 'pt-PT' : (voice || '').startsWith('pt_br_') ? 'pt-BR' : (s.last_send_target_lang || 'pt-PT'))
+            : s.last_send_target_lang || 'en'
       const samples: Record<string, string> = {
         zh: '你好，这是 TranscribePro 的语音试听。',
         en: 'Hello, this is a TranscribePro voice preview.',
         fr: 'Bonjour, ceci est un aperçu vocal de TranscribePro.',
+        pt: 'Olá, esta é uma pré-visualização de voz do TranscribePro.',
+        'pt-PT': 'Olá, esta é uma pré-visualização de voz do TranscribePro.',
+        'pt-BR': 'Olá, esta é uma pré-visualização de voz do TranscribePro.',
         ja: 'こんにちは。TranscribePro の音声テストです。',
         ko: '안녕하세요. TranscribePro 음성 테스트입니다.',
       }
       const sample = s.tts_engine === 'google'
         ? "Bonjour, merci d'avoir pris le temps de venir. Est-ce qu'on peut en parler demain matin ?"
-        : samples[language] || '1, 2, 3.'
+        : samples[language] || samples[language.split('-')[0]] || '1, 2, 3.'
       const preview = await api.ttsPreview(sample, voice, language, s.tts_engine)
       const blob = new Blob([preview.buffer], { type: preview.mime })
       const url = URL.createObjectURL(blob)
@@ -951,6 +961,14 @@ export const SettingsPage: React.FC<SettingsPageProps> = () => {
                   type="checkbox"
                   checked={settings.safety_capsule_enabled ?? true}
                   onChange={(e) => update('safety_capsule_enabled', e.target.checked)}
+                />
+              </label>
+              <label className="srow">
+                <span className="slabel">{t('settings.safety.chinese_guard', 'Auto-stop Cloud Receive if internal Chinese speech is detected')}</span>
+                <input
+                  type="checkbox"
+                  checked={settings.receive_chinese_privacy_guard ?? true}
+                  onChange={(e) => update('receive_chinese_privacy_guard', e.target.checked)}
                 />
               </label>
               <label className="srow">
@@ -1803,17 +1821,47 @@ export const SettingsPage: React.FC<SettingsPageProps> = () => {
               </p>
             </>}
 
-            {settings.tts_engine === 'sherpa' && (
+            {settings.tts_engine === 'sherpa' && <>
+              <label className="srow">
+                <span className="slabel">{t('settings.tts.sherpa_voice', 'Offline neural voice')}</span>
+                <div className="srow-control-group">
+                  <select
+                    value={settings.tts_sherpa_voice ?? 'female'}
+                    onChange={(e) => update('tts_sherpa_voice', e.target.value)}
+                  >
+                    <option value="female">{t('settings.tts.sherpa_voice_female', 'Female (Default · Auto by language)')}</option>
+                    <option value="male">{t('settings.tts.sherpa_voice_male', 'Male (Auto by language)')}</option>
+                    <option value="pt_pt_dii">{t('settings.tts.sherpa_voice_pt_pt_dii', 'Portuguese (EU/Africa) Female — Dii')}</option>
+                    <option value="pt_br_dii">{t('settings.tts.sherpa_voice_pt_br_dii', 'Portuguese (Brazil) Female — Dii')}</option>
+                    <option value="pt_pt_tugao">{t('settings.tts.sherpa_voice_pt_pt_tugao', 'Portuguese (EU/Africa) Male — Tugão')}</option>
+                    <option value="pt_pt_miro">{t('settings.tts.sherpa_voice_pt_pt_miro', 'Portuguese (EU/Africa) Male — Miro')}</option>
+                    <option value="pt_br_faber">{t('settings.tts.sherpa_voice_pt_br_faber', 'Portuguese (Brazil) Male — Faber')}</option>
+                    <option value="pt_br_miro">{t('settings.tts.sherpa_voice_pt_br_miro', 'Portuguese (Brazil) Male — Miro')}</option>
+                  </select>
+                  <button
+                    type="button"
+                    className="s-btn"
+                    disabled={previewBusy}
+                    onClick={() => void playTtsPreview(settings)}
+                  >
+                    {previewBusy
+                      ? t('settings.gemini_live.previewing_voice', 'Previewing…')
+                      : t('settings.gemini_live.preview_voice', 'Preview')}
+                  </button>
+                </div>
+              </label>
               <p className="s-hint">
-                {t('settings.tts.sherpa_hint', 'Fully offline neural voice (zh/en). First use downloads a ~160 MB voice pack once into the app data folder.')}
+                {t('settings.tts.sherpa_hint', '100% offline neural voices (Chinese/English default to Female; Portuguese supports Female Dii and Male Tugão/Faber/Miro). First preview or use downloads the voice pack once (~64–95 MB).')}
               </p>
-            )}
+            </>}
             {settings.tts_engine === 'edge' && <label className="srow">
               <span className="slabel">{t('settings.tts.edge_voice', 'Edge Voice')}</span>
               <select value={settings.tts_voice_edge ?? 'zh-CN-XiaoxiaoNeural'}
                 onChange={(e) => update('tts_voice_edge', e.target.value)}>
                 <option value="zh-CN-XiaoxiaoNeural">{t('settings.tts.voice_zh_f', 'Chinese Female - Xiaoxiao')}</option>
                 <option value="zh-CN-YunxiNeural">{t('settings.tts.voice_zh_m', 'Chinese Male - Yunxi')}</option>
+                <option value="pt-PT-RaquelNeural">{t('settings.tts.voice_pt_pt_f', 'Portuguese (EU/Africa) Female - Raquel')}</option>
+                <option value="pt-BR-FranciscaNeural">{t('settings.tts.voice_pt_br_f', 'Portuguese (Brazil) Female - Francisca')}</option>
                 <option value="en-US-JennyNeural">{t('settings.tts.voice_en_f', 'English Female - Jenny')}</option>
                 <option value="en-US-GuyNeural">{t('settings.tts.voice_en_m', 'English Male - Guy')}</option>
                 <option value="fr-FR-DeniseNeural">{t('settings.tts.voice_fr_f', 'French Female - Denise')}</option>

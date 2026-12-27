@@ -1,3 +1,4 @@
+import asyncio
 import re
 import time
 
@@ -10,12 +11,40 @@ from core.provider_http import provider_post, provider_url
 
 _THINK_BLOCK_RE = re.compile(r"<think>.*?</think>", re.IGNORECASE | re.DOTALL)
 _UNCLOSED_THINK_RE = re.compile(r"<think>.*$", re.IGNORECASE | re.DOTALL)
+# Matches stray parenthesized pinyin annotations that small Gemma models sometimes append,
+# e.g. "（Zhè qǔdùn yú wǒmen zhī yī.）" or "(Xiānshēng Mò)".
+_PINYIN_TONE_CHARS = "āáǎàēéěèīíǐìōóǒòūúǔùǖǘǚǜĀÁǍÀĒÉĚÈĪÍǏÌŌÓǑÒŪÚǓÙ"
+_PAREN_PINYIN_RE = re.compile(
+    rf"\s*[（(][^)）\n]*[{_PINYIN_TONE_CHARS}][^)）\n]*[）)]"
+)
 
 
 def _strip_reasoning_tags(text: str) -> str:
     cleaned = _THINK_BLOCK_RE.sub("", text or "")
     cleaned = _UNCLOSED_THINK_RE.sub("", cleaned)
     return cleaned.strip()
+
+
+def _clean_ollama_translation(text: str, target_lang: str) -> str:
+    cleaned = _strip_reasoning_tags(text)
+    if str(target_lang or "").strip().lower().startswith("zh"):
+        cleaned = _PAREN_PINYIN_RE.sub("", cleaned).strip()
+    return cleaned
+
+
+def _extract_ollama_error(response: httpx.Response) -> str:
+    try:
+        data = response.json()
+        if isinstance(data, dict):
+            err = str(data.get("error") or "").strip()
+            if err:
+                return err
+    except Exception:
+        pass
+    body = (response.text or "").strip()
+    if body and len(body) <= 240:
+        return body
+    return f"HTTP {response.status_code}"
 
 
 OLLAMA_MT_OPTIONS = {
@@ -102,7 +131,7 @@ class OllamaEngine(MTEngine):
         system_prompt = (
             f"You are a translator. Translate from {source_name} to {target_name}. "
             "Use natural spoken phrasing and punctuation for pauses. Preserve meaning and do not invent missing words. "
-            f"Output ONLY the translated text.{glossary_prompt}"
+            f"Output ONLY the translated text. Never include pinyin, pronunciation guides, romanization, or explanations.{glossary_prompt}"
         )
         payload = {
             "model": self.model,
@@ -118,30 +147,56 @@ class OllamaEngine(MTEngine):
                 payload["messages"].append({"role": "assistant", "content": item["translated"]})
         payload["messages"].append({"role": "user", "content": f"Translate: {text}"})
 
-        try:
-            base = provider_url(self.base_url).rstrip("/")
-            response = await provider_post(f"{base}/api/chat", timeout=60, json=payload)
-            if response.status_code == 404:
-                detail = ""
-                try:
-                    detail = str(response.json().get("error") or "").strip()
-                except Exception:
-                    detail = ""
-                raise RuntimeError(
-                    detail or f"Ollama model '{self.model}' is not installed on this computer."
+        translated = ""
+        base = provider_url(self.base_url).rstrip("/")
+        for attempt in range(2):
+            try:
+                response = await provider_post(f"{base}/api/chat", timeout=60, json=payload)
+                if response.status_code == 404:
+                    detail = _extract_ollama_error(response)
+                    raise RuntimeError(
+                        detail or f"Ollama model '{self.model}' is not installed on this computer."
+                    )
+                if response.status_code >= 500:
+                    detail = _extract_ollama_error(response)
+                    if attempt == 0:
+                        logger.warning(
+                            f"Ollama returned HTTP {response.status_code} ({detail}); "
+                            "retrying once after 1.5s..."
+                        )
+                        await asyncio.sleep(1.5)
+                        continue
+                    low = detail.lower()
+                    if "memory" in low or "vram" in low or "cuda" in low or "oom" in low:
+                        raise RuntimeError(
+                            f"Ollama memory error ({detail}). Try a smaller local model such as gemma3:4b or gemma2:2b."
+                        )
+                    raise RuntimeError(
+                        f"Ollama internal error (HTTP {response.status_code}): {detail}"
+                    )
+                response.raise_for_status()
+                translated = _clean_ollama_translation(
+                    response.json().get("message", {}).get("content", ""),
+                    target_lang,
                 )
-            response.raise_for_status()
-            translated = _strip_reasoning_tags(response.json().get("message", {}).get("content", ""))
-        except httpx.TimeoutException as exc:
-            raise RuntimeError(
-                f"Ollama request timed out after 60s for '{self.model}'. "
-                "The model may be too large for available GPU VRAM; try gemma3:4b or gemma2:2b."
-            ) from exc
-        except RuntimeError:
-            raise
-        except Exception as exc:
-            detail = str(exc).strip() or type(exc).__name__
-            raise RuntimeError(f"Ollama request failed: {detail}") from exc
+                break
+            except httpx.TimeoutException as exc:
+                raise RuntimeError(
+                    f"Ollama request timed out after 60s for '{self.model}'. "
+                    "The model may be too large for available GPU VRAM; try gemma3:4b or gemma2:2b."
+                ) from exc
+            except RuntimeError:
+                raise
+            except (httpx.RemoteProtocolError, httpx.ReadError, httpx.ConnectError) as exc:
+                if attempt == 0:
+                    logger.warning(f"Ollama connection interrupted ({exc}); retrying once after 1.5s...")
+                    await asyncio.sleep(1.5)
+                    continue
+                detail = str(exc).strip() or type(exc).__name__
+                raise RuntimeError(f"Ollama request failed: {detail}") from exc
+            except Exception as exc:
+                detail = str(exc).strip() or type(exc).__name__
+                raise RuntimeError(f"Ollama request failed: {detail}") from exc
         if not translated:
             raise RuntimeError("Ollama returned an empty translation.")
         translated = normalize_chinese_text(translated, target_lang)

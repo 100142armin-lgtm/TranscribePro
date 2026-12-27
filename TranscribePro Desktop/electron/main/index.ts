@@ -14,6 +14,7 @@ import {
   ipcMain,
   shell,
   dialog,
+  powerMonitor,
   systemPreferences,
 } from 'electron'
 import path from 'path'
@@ -464,6 +465,17 @@ app.whenReady().then(async () => {
 
   // 6. Optional electron-updater (packaged + feed configured)
   setupAutoUpdater(() => mainWindow, () => translationActive)
+
+  // 7. System lock-screen / sleep auto-stop (Defense against leaving capture active unattended)
+  const notifySystemPowerStop = (reason: 'lock' | 'suspend') => {
+    if (!translationActive) return
+    logger.info(`System ${reason} detected while capture active — stopping streams for privacy`)
+    if (mainWindow && !mainWindow.isDestroyed()) {
+      mainWindow.webContents.send('system-power-stop', reason)
+    }
+  }
+  powerMonitor.on('lock-screen', () => notifySystemPowerStop('lock'))
+  powerMonitor.on('suspend', () => notifySystemPowerStop('suspend'))
 
   app.on('activate', () => {
     if (BrowserWindow.getAllWindows().length === 0) {

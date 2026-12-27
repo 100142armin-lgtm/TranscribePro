@@ -177,7 +177,15 @@ def ensure_archive(url: str, *, subdir: str = "", min_bytes: int = 1_000_000,
             inner = tmp_root / stem
             extracted = inner if inner.is_dir() else tmp_root
             shutil.rmtree(root, ignore_errors=True)  # clear crashed leftovers
-            extracted.rename(root)
+            # Windows Defender / Search Indexer can briefly lock a freshly extracted folder.
+            for attempt in range(5):
+                try:
+                    extracted.rename(root)
+                    break
+                except PermissionError:
+                    if attempt == 4:
+                        raise
+                    time.sleep(0.15 * (attempt + 1))
             (root / ".complete").write_text("ok", encoding="utf-8")
             logger.info(f"Model bundle ready: {root}")
             return root

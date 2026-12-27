@@ -25,11 +25,13 @@ def normalize_receive_source_text(source_text: str, source_lang: str) -> str:
 
 
 def build_gemini_glossary_prompt(source_lang: str, target_lang: str) -> str:
-    """Format active glossary terms for the Gemini Live system instruction."""
+    """Format active glossary terms (newest-first, expanded Live budget) for Gemini Live."""
+    from core.gemini_glossary_guard import format_live_glossary_prompt
     from core.glossary import glossary_manager
 
-    terms = glossary_manager.get_terms(source_lang, target_lang)
-    return glossary_manager.format_prompt(terms)
+    # Iterate forward/bidirectional matches in reverse addition order so newly added terms take priority.
+    terms = list(glossary_manager._language_terms(source_lang, target_lang))
+    return format_live_glossary_prompt(list(reversed(terms)))
 
 
 def create_gemini_capture(
@@ -235,7 +237,15 @@ def resolve_gemini_session_identity(requested_resume_id: str | None, active_scen
     return f"{stamp}_{uuid4().hex}", f"{get_scene(normalized_scene)['label']} {stamp}", normalized_scene, 0, False
 
 
-def emit_gemini_session_ended(direction_value: str, session_id: str, session_name: str, scene: str, sentence_count: int) -> None:
+def emit_gemini_session_ended(
+    direction_value: str,
+    session_id: str,
+    session_name: str,
+    scene: str,
+    sentence_count: int,
+    *,
+    privacy_auto_stop: bool = False,
+) -> None:
     """Emit the final session_ended lifecycle event."""
     from core.pipeline import translation_manager
 
@@ -243,6 +253,7 @@ def emit_gemini_session_ended(direction_value: str, session_id: str, session_nam
         "direction": direction_value, "session_id": session_id,
         "session_name": session_name, "scene": scene,
         "sentence_count": sentence_count, "dropped_segments": 0,
+        "privacy_auto_stop": bool(privacy_auto_stop),
     })
 
 

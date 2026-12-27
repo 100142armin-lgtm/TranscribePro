@@ -206,6 +206,11 @@ const api = {
   bringToFrontForSafetyAlert: () => {
     ipcRenderer.send('safety-alert-attention')
   },
+  onSystemPowerStop: (callback: (reason: 'lock' | 'suspend') => void) => {
+    const handler = (_event: Electron.IpcRendererEvent, reason: 'lock' | 'suspend') => callback(reason)
+    ipcRenderer.on('system-power-stop', handler)
+    return () => ipcRenderer.removeListener('system-power-stop', handler)
+  },
 }
 
 // window.electronAPI

@@ -42,6 +42,8 @@ export const RecordingSafetyModal: React.FC<RecordingSafetyModalProps> = ({
   const isStopped = alert.mode === 'stopped'
   const isCloud = !alert.offlineMode
   const isDuration = alert.reason === 'cloud_duration'
+  const isChinese = alert.reason === 'chinese_detected'
+  const isSystemLock = alert.reason === 'system_lock'
   const secs = Math.max(0, alert.secondsLeft ?? 0)
   const mins = alert.thresholdMinutes
 
@@ -85,17 +87,27 @@ export const RecordingSafetyModal: React.FC<RecordingSafetyModalProps> = ({
           {isStopped ? (
             <>
               <div style={{ fontSize: 15, fontWeight: 700, lineHeight: 1.5 }}>
-                {isDuration
+                {isChinese
                   ? t(
-                      'safety.stopped_duration_body',
-                      '云端模式已连续运行 {minutes} 分钟且未确认继续，系统已自动停止收音与翻译，防止误录内部会议。',
-                      { minutes: mins },
+                      'safety.stopped_chinese_body',
+                      '☁️ 云端模式检测到对方频道出现持续中文对话，为防止内部会议内容外传，已自动停止「听对方」。',
                     )
-                  : t(
-                      'safety.stopped_silence_body',
-                      '已连续 {minutes} 分钟未检测到有效人声，系统已自动停止录制与翻译，保护隐私安全。',
-                      { minutes: mins },
-                    )}
+                  : isSystemLock
+                    ? t(
+                        'safety.stopped_lock_body',
+                        '检测到电脑锁屏或进入休眠，系统已自动安全停止全部录制与翻译。',
+                      )
+                    : isDuration
+                      ? t(
+                          'safety.stopped_duration_body',
+                          '云端模式已连续运行 {minutes} 分钟且未确认继续，系统已自动停止收音与翻译，防止误录内部会议。',
+                          { minutes: mins },
+                        )
+                      : t(
+                          'safety.stopped_silence_body',
+                          '已连续 {minutes} 分钟未检测到有效人声，系统已自动停止录制与翻译，保护隐私安全。',
+                          { minutes: mins },
+                        )}
               </div>
               <div style={{ fontSize: 12.5, opacity: 0.82, marginTop: 8, lineHeight: 1.5 }}>
                 {t('safety.stopped_hint', '如需继续通话，随时点击启动按钮即可；如进行内部会议，请确认已切换到 🔒 私密模式。')}
@@ -138,13 +150,24 @@ export const RecordingSafetyModal: React.FC<RecordingSafetyModalProps> = ({
 
         <div className="app-modal-actions" style={{ justifyContent: 'flex-end', flexWrap: 'wrap', gap: 8 }}>
           {isStopped ? (
-            <button
-              type="button"
-              className="app-modal-btn app-modal-btn--primary"
-              onClick={onDismissStopped}
-            >
-              {t('safety.got_it', '我知道了')}
-            </button>
+            <>
+              {isCloud && isChinese && (
+                <button
+                  type="button"
+                  className="app-modal-btn"
+                  onClick={onStopAndSwitchPrivate}
+                >
+                  🔒 {t('safety.switch_private_now', '立即切换私密模式')}
+                </button>
+              )}
+              <button
+                type="button"
+                className="app-modal-btn app-modal-btn--primary"
+                onClick={onDismissStopped}
+              >
+                {t('safety.got_it', '我知道了')}
+              </button>
+            </>
           ) : (
             <>
               <button

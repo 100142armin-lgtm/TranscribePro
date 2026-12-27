@@ -5,6 +5,8 @@ import time
 from typing import Optional
 
 import numpy as np
+# NumPy lazily loads the FFT extension. Do that before the first live frame.
+from numpy.fft import irfft, rfft
 
 
 def _to_mono_resampled(samples: np.ndarray, src_rate: int, dst_rate: int) -> np.ndarray:
@@ -38,7 +40,7 @@ def _find_best_lag(
 
     ref_slice = ref[min_lag : max_lag + frame_len]
     n_fft = 1 << int(np.ceil(np.log2(ref_slice.size + frame_len)))
-    corr_full = np.fft.irfft(np.fft.rfft(ref_slice, n_fft) * np.conj(np.fft.rfft(y, n_fft)), n_fft)
+    corr_full = irfft(rfft(ref_slice, n_fft) * np.conj(rfft(y, n_fft)), n_fft)
     span = max_lag - min_lag + 1
     valid_corr = corr_full[:span]
 

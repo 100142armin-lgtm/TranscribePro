@@ -8,10 +8,12 @@ import sys
 import subprocess
 import tempfile
 import time
-from contextlib import suppress
+from contextlib import closing, suppress
 from dataclasses import dataclass
 from typing import List, Optional
 from loguru import logger
+
+from core.loopback_aec import get_receive_playback_canceller
 
 MAC_AUDIO = sys.platform == "darwin"
 MAC_RECEIVE_DEVICE = "BlackHole 16ch"
@@ -59,6 +61,8 @@ class AudioDevice:
 
 
 class SystemAudioCapture:
+    _DEFAULT_POLL_SECONDS = 0.5
+
     def __init__(self, device_name=None, sample_rate=16000, channels=1):
         self.device_name = device_name
         self.sample_rate = sample_rate
@@ -67,6 +71,7 @@ class SystemAudioCapture:
         self._running = False
         self._thread = None
         self._ready = threading.Event()
+        self._stop_event = threading.Event()
         self._error = None
         self.playback_canceller = None
 
@@ -82,6 +87,9 @@ class SystemAudioCapture:
     def start(self):
         if self._running:
             return
+        if self._thread and self._thread.is_alive():
+            raise RuntimeError("Previous system audio stream is still stopping.")
+        self._stop_event.clear()
         self._ready.clear()
         self._error = None
         self._running = True
@@ -98,9 +106,11 @@ class SystemAudioCapture:
 
     def stop(self):
         self._running = False
-        if self._thread:
+        self._stop_event.set()
+        if self._thread and self._thread is not threading.current_thread():
             self._thread.join(timeout=1.0)
-            self._thread = None
+            if not self._thread.is_alive():
+                self._thread = None
         logger.info("SystemAudioCapture stopped")
 
     def _run(self):
@@ -109,29 +119,9 @@ class SystemAudioCapture:
             import ctypes
             ole32 = ctypes.OleDLL("ole32")
             com_initialized = ole32.CoInitializeEx(None, 0) in (0, 1)
-            import soundcard as sc
-            spk = None
-            if self.device_name and self.device_name != "system:default":
-                clean_name = self.device_name.replace("system:", "")
-                for s in sc.all_speakers():
-                    if s.name == clean_name:
-                        spk = s
-                        break
-            if not spk:
-                spk = sc.default_speaker()
-            
-            # Headset inputs and outputs can share a name; the endpoint ID
-            # selects the speaker's loopback instead of its microphone.
-            loopback = sc.get_microphone(spk.id, include_loopback=True)
-
-            # Record in 30ms frames (480 frames @ 16kHz)
-            frame_size = 480
-            if self.playback_canceller is not None:
-                self.playback_canceller.reset()
-            with loopback.recorder(samplerate=self.sample_rate, channels=self.channels) as r:
-                self._ready.set()
-                while self._running:
-                    chunk = r.record(numframes=frame_size)
+            # Keep downstream callback errors out of the device retry loop.
+            with closing(self._loopback_frames()) as frames:
+                for chunk in frames:
                     if chunk is not None and len(chunk) > 0:
                         data = np.mean(chunk, axis=1, dtype=np.float32) if chunk.ndim > 1 else chunk.astype(np.float32)
                         if self.playback_canceller is not None:
@@ -146,6 +136,57 @@ class SystemAudioCapture:
         finally:
             if com_initialized:
                 ole32.CoUninitialize()
+
+    def _loopback_frames(self):
+        follow = not self.device_name or self.device_name == "system:default"
+        speaker = None
+        if not follow:
+            name = self.device_name.removeprefix("system:")
+            speaker = next((s for s in sc.all_speakers() if s.name == name), None)
+
+        # All WASAPI operations stay on the capture thread. Only reopen the
+        # recorder, leaving the transcription session and callbacks intact.
+        recovering = False
+        while not self._stop_event.is_set():
+            try:
+                if speaker is None:
+                    speaker = sc.default_speaker()
+                # Headset inputs and outputs can share a display name.
+                loopback = sc.get_microphone(speaker.id, include_loopback=True)
+                if loopback.id != speaker.id or not loopback.isloopback:
+                    raise RuntimeError("The selected output endpoint is no longer available.")
+                with loopback.recorder(samplerate=self.sample_rate, channels=self.channels) as recorder:
+                    if self.playback_canceller is not None:
+                        self.playback_canceller.reset()
+                    self._ready.set()
+                    next_check = time.monotonic() + self._DEFAULT_POLL_SECONDS
+                    while self._running:
+                        if follow and time.monotonic() >= next_check:
+                            current = sc.default_speaker()
+                            if current.id != speaker.id:
+                                speaker = current
+                                logger.info("Switching system audio to the new default output")
+                                break
+                            next_check = time.monotonic() + self._DEFAULT_POLL_SECONDS
+                        chunk = recorder.record(numframes=480)
+                        if not self._running:
+                            return
+                        recovering = False
+                        yield chunk
+                    else:
+                        return
+            except Exception:
+                if self._stop_event.is_set():
+                    return
+                if not follow or not self._ready.is_set():
+                    raise
+                # Unplugging can invalidate the recorder before Windows
+                # publishes a replacement endpoint. Wait without busy polling.
+                if not recovering:
+                    logger.warning("Default audio output unavailable, retrying capture")
+                recovering = True
+                speaker = None
+                self._stop_event.wait(self._DEFAULT_POLL_SECONDS)
 
     @staticmethod
     def list_devices() -> List[AudioDevice]:
@@ -701,7 +742,7 @@ class AudioPlayback:
 
     @staticmethod
     def _is_cable_playback(name):
-        # shortcut: recognize VB-CABLE's Windows names, add other drivers once their endpoint pairs are verified.
+        # Recognize VB-CABLE and SteelSeries GG Sonar virtual audio endpoints.
         from core.receive_playback import is_virtual_cable_output_name
 
         return is_virtual_cable_output_name(name, False)
@@ -856,8 +897,6 @@ class AudioPlayback:
                     stream.start()
                     receive_canceller = None
                     if self.role == "receive":
-                        from core.loopback_aec import get_receive_playback_canceller
-
                         receive_canceller = get_receive_playback_canceller()
                     while samples is not None and enabled():
                         gain = self.volume_percent() / 100
@@ -1001,8 +1040,6 @@ class AudioPlayback:
 
                         on_chunk = None
                         if self.role == "receive":
-                            from core.loopback_aec import get_receive_playback_canceller
-
                             on_chunk = get_receive_playback_canceller().push_playback
                         completed = play_output_stream_buffer(
                             sd, samples, sample_rate, device, extra, self._aborted, notify_started,

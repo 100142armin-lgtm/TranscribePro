@@ -127,3 +127,70 @@ async def test_turn_assembler_mutes_looping_audio_and_fires_callback():
     # Subsequent audio frame is muted during the loop cooldown window.
     assembler.process_server_content({"modelTurn": {"parts": [{"inlineData": {"mimeType": "audio/pcm;rate=24000", "data": pcm}}]}})
     assert len(audio_chunks) == 5
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("frames,expected", [
+    ([("First half", ""), ("", "First half and second half")], "First half and second half"),
+    ([("", "First half and second half"), ("First half", "")], "First half and second half"),
+    ([("We need", ""), ("", "different words")], "We need different words"),
+    ([("Bonjour", "Bonjour le monde")], "Bonjour le monde"),
+    ([("Bonjour tout", ""), ("", "tout le monde")], "Bonjour tout le monde"),
+    ([("First half", ""), ("", "and second half")], "First half and second half"),
+    ([("\u4eca\u5929", ""), ("", "\u6211\u4eec\u4e00\u8d77")], "\u4eca\u5929\u6211\u4eec\u4e00\u8d77"),
+    ([("First", ""), ("", "First draft"), (" choice", "")], "First choice"),
+    ([("First", ""), ("", "First half and more"), (" half", "")], "First half and more"),
+    ([("First", ""), ("", "First draft"), ("", "First revision")], "First revision"),
+])
+async def test_live_preserves_pending_tail(frames, expected):
+    events = []
+    turns = GeminiLiveTurnAssembler(on_transcript=lambda turn, final: events.append((turn["original_text"], final)))
+    for confirmed, interim in frames:
+        turns.process_server_content({"inputTranscription": {"text": confirmed},
+                                      "interimInputTranscription": {"text": interim}})
+    assert events[-1] == (expected, False)
+    turns.process_server_content({"turnComplete": True})
+    assert events[-1] == (expected, True)
+    assert sum(final for _, final in events) == 1
+
+
+@pytest.mark.asyncio
+async def test_live_idle_tail_late_correction_and_next_turn():
+    events = []
+    turns = GeminiLiveTurnAssembler(on_transcript=lambda turn, final: events.append((turn, final)))
+    turns.process_server_content({"inputTranscription": {"text": "Good"}})
+    turns.process_server_content({"interimInputTranscription": {"text": "Good mourning"}})
+    turns._on_idle()
+    assert not events[-1][1]
+    turns.process_server_content({"inputTranscription": {"text": " morning"}, "turnComplete": True})
+    assert events[-1][0]["original_text"] == "Good morning"
+    assert events[0][0]["turn_id"] == events[-1][0]["turn_id"]
+    turns.process_server_content({"inputTranscription": {"text": "Next"}})
+    turns._on_idle()
+    assert [turn["original_text"] for turn, final in events if final] == ["Good morning", "Next"]
+
+
+@pytest.mark.asyncio
+async def test_live_pending_tail_eventually_finalizes_without_more_packets():
+    import asyncio
+    events = []
+    turns = GeminiLiveTurnAssembler(on_transcript=lambda turn, final: events.append((turn, final)))
+    turns.process_server_content({"inputTranscription": {"text": "First"},
+                                  "interimInputTranscription": {"text": "First half"},
+                                  "outputTranscription": {"text": "Premiere partie"}})
+    await asyncio.sleep(2.35)
+    assert [turn["original_text"] for turn, final in events if final] == ["First half"]
+    assert events[-1][0]["translated_text"] == "Premiere partie"
+    assert turns._finalize_handle is None
+
+@pytest.mark.asyncio
+async def test_live_generation_complete_allows_pending_correction():
+    events = []
+    turns = GeminiLiveTurnAssembler(on_transcript=lambda turn, final: events.append((turn["original_text"], final)))
+    turns.process_server_content({"inputTranscription": {"text": "Good"},
+                                  "interimInputTranscription": {"text": "Good mourning"},
+                                  "generationComplete": True})
+    assert events == [("Good mourning", False)]
+    turns.process_server_content({"inputTranscription": {"text": "Good morning"}, "turnComplete": True})
+    assert [text for text, final in events if final] == ["Good morning"]
+    assert turns._finalize_handle is None

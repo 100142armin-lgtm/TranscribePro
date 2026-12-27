@@ -185,13 +185,25 @@ async def test_sherpa_supports_european_portuguese_piper_bundle(fake_sherpa, mon
 
 def test_portuguese_variants_select_distinct_sherpa_and_edge_voices():
     from core.gemini_live_protocol import normalize_gemini_lang_code
-    from core.tts_engine import EDGE_DEFAULT_VOICES, SHERPA_PIPER_VOICES, _normalize_sherpa_lang
+    from core.tts_engine import (
+        EDGE_DEFAULT_VOICES,
+        SHERPA_PIPER_VOICES,
+        _normalize_sherpa_lang,
+        _resolve_sherpa_voice_spec,
+    )
     from core.zh_normalize import language_display_name
 
     assert _normalize_sherpa_lang("pt-PT") == "pt-pt"
     assert _normalize_sherpa_lang("pt-BR") == "pt-br"
-    assert "tugao" in SHERPA_PIPER_VOICES["pt-pt"]["url"]
-    assert "faber" in SHERPA_PIPER_VOICES["pt-br"]["url"]
+    # Default offline Portuguese voices are high-quality female Dii.
+    assert "pt_PT-dii-high" in SHERPA_PIPER_VOICES["pt-pt"]["url"]
+    assert "pt_BR-dii-high" in SHERPA_PIPER_VOICES["pt-br"]["url"]
+    assert "pt_PT-dii-high" in _resolve_sherpa_voice_spec("pt-PT", "female")["url"]
+    assert "pt_BR-dii-high" in _resolve_sherpa_voice_spec("pt-BR", "female")["url"]
+    # Explicit male / named voices resolve cleanly.
+    assert "pt_PT-tugao-medium" in _resolve_sherpa_voice_spec("pt-PT", "male")["url"]
+    assert "pt_BR-faber-medium" in _resolve_sherpa_voice_spec("pt-BR", "male")["url"]
+    assert "pt_PT-miro-high" in _resolve_sherpa_voice_spec("pt-PT", "pt_pt_miro")["url"]
     assert EDGE_DEFAULT_VOICES["pt-pt"] == "pt-PT-RaquelNeural"
     assert EDGE_DEFAULT_VOICES["pt-br"] == "pt-BR-FranciscaNeural"
     assert normalize_gemini_lang_code("pt") == "pt-PT"

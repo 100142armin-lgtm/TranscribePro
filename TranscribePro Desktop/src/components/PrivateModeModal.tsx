@@ -27,6 +27,7 @@ export const PrivateModeModal: React.FC<PrivateModeModalProps> = ({
   const [status, setStatus] = useState<LocalPrivateStatus | null>(null)
   const [loading, setLoading] = useState(false)
   const [selectedModel, setSelectedModel] = useState('')
+  const [selectedVoice, setSelectedVoice] = useState('female')
   const [preparing, setPreparing] = useState(false)
   const [stageText, setStageText] = useState('')
   const [errorText, setErrorText] = useState('')
@@ -38,6 +39,9 @@ export const PrivateModeModal: React.FC<PrivateModeModalProps> = ({
     try {
       const next = await api.getLocalPrivateStatus()
       setStatus(next)
+      api.getSettings().then((s) => {
+        if (s?.tts_sherpa_voice) setSelectedVoice(s.tts_sherpa_voice)
+      }).catch(() => {})
       setSelectedModel((prev) => {
         if (prev) return prev
         const installed = next.ollama.models || []
@@ -170,6 +174,7 @@ export const PrivateModeModal: React.FC<PrivateModeModalProps> = ({
         asr_local_model: recAsr,
         ...asrDevicePatch,
         tts_engine: 'sherpa',
+        tts_sherpa_voice: selectedVoice,
         offline_mode: true,
       })
       // 6) Prepare offline neural voice pack(s) silently in background (never block the modal).
@@ -301,6 +306,29 @@ export const PrivateModeModal: React.FC<PrivateModeModalProps> = ({
               {allOptions.map((opt) => (
                 <option key={opt.id} value={opt.id}>{opt.label}</option>
               ))}
+            </select>
+            <label style={{ display: 'block', fontSize: 12, fontWeight: 600, marginTop: 10, marginBottom: 6 }}>
+              {t('settings.tts.sherpa_voice', 'Offline neural voice')}
+            </label>
+            <select
+              className="ctrl-select"
+              style={{ width: '100%' }}
+              value={selectedVoice}
+              disabled={preparing}
+              onChange={(e) => {
+                const v = e.target.value
+                setSelectedVoice(v)
+                void api.updateSettings({ tts_sherpa_voice: v }).catch(() => {})
+              }}
+            >
+              <option value="female">{t('settings.tts.sherpa_voice_female', 'Female (Default · Auto by language)')}</option>
+              <option value="male">{t('settings.tts.sherpa_voice_male', 'Male (Auto by language)')}</option>
+              <option value="pt_pt_dii">{t('settings.tts.sherpa_voice_pt_pt_dii', 'Portuguese (EU/Africa) Female — Dii')}</option>
+              <option value="pt_br_dii">{t('settings.tts.sherpa_voice_pt_br_dii', 'Portuguese (Brazil) Female — Dii')}</option>
+              <option value="pt_pt_tugao">{t('settings.tts.sherpa_voice_pt_pt_tugao', 'Portuguese (EU/Africa) Male — Tugão')}</option>
+              <option value="pt_pt_miro">{t('settings.tts.sherpa_voice_pt_pt_miro', 'Portuguese (EU/Africa) Male — Miro')}</option>
+              <option value="pt_br_faber">{t('settings.tts.sherpa_voice_pt_br_faber', 'Portuguese (Brazil) Male — Faber')}</option>
+              <option value="pt_br_miro">{t('settings.tts.sherpa_voice_pt_br_miro', 'Portuguese (Brazil) Male — Miro')}</option>
             </select>
             <div style={{ fontSize: 12, opacity: 0.78, marginTop: 6 }}>
               {t('private_mode.offline_tts_hint', 'Built-in 100% offline neural voices cover Chinese, English, Portuguese (European & Brazilian), French, Spanish, German, and Italian — no Windows voice pack required.')}

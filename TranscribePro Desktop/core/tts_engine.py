@@ -31,20 +31,20 @@ SHERPA_TTS_URL = (
 )
 SHERPA_PIPER_VOICES = {
     "pt-pt": {
-        # European Portuguese (pt-PT), closely aligned with African Portuguese variants.
-        "url": "https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/vits-piper-pt_PT-tugao-medium.tar.bz2",
+        # European Portuguese (pt-PT) female high-quality voice (default), aligned with African Portuguese.
+        "url": "https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/vits-piper-pt_PT-dii-high.tar.bz2",
         "min_bytes": 40_000_000,
-        "label": "Sherpa offline European Portuguese voice (pt-PT, ~64 MB)",
+        "label": "Sherpa offline European Portuguese female voice — Dii (pt-PT, ~95 MB)",
     },
     "pt-br": {
-        "url": "https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/vits-piper-pt_BR-faber-medium.tar.bz2",
+        "url": "https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/vits-piper-pt_BR-dii-high.tar.bz2",
         "min_bytes": 40_000_000,
-        "label": "Sherpa offline Brazilian Portuguese voice (pt-BR, ~64 MB)",
+        "label": "Sherpa offline Brazilian Portuguese female voice — Dii (pt-BR, ~95 MB)",
     },
     "pt": {
-        "url": "https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/vits-piper-pt_PT-tugao-medium.tar.bz2",
+        "url": "https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/vits-piper-pt_PT-dii-high.tar.bz2",
         "min_bytes": 40_000_000,
-        "label": "Sherpa offline European Portuguese voice (pt-PT, ~64 MB)",
+        "label": "Sherpa offline European Portuguese female voice — Dii (pt-PT, ~95 MB)",
     },
     "fr": {
         "url": "https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/vits-piper-fr_FR-siwis-medium.tar.bz2",
@@ -65,6 +65,41 @@ SHERPA_PIPER_VOICES = {
         "url": "https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/vits-piper-it_IT-paola-medium.tar.bz2",
         "min_bytes": 40_000_000,
         "label": "Sherpa offline Italian voice (it-IT, ~64 MB)",
+    },
+}
+
+SHERPA_MALE_PIPER_VOICES = {
+    "pt-pt": {
+        "url": "https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/vits-piper-pt_PT-tugao-medium.tar.bz2",
+        "min_bytes": 40_000_000,
+        "label": "Sherpa offline European Portuguese male voice — Tugão (pt-PT, ~64 MB)",
+    },
+    "pt": {
+        "url": "https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/vits-piper-pt_PT-tugao-medium.tar.bz2",
+        "min_bytes": 40_000_000,
+        "label": "Sherpa offline European Portuguese male voice — Tugão (pt-PT, ~64 MB)",
+    },
+    "pt-br": {
+        "url": "https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/vits-piper-pt_BR-faber-medium.tar.bz2",
+        "min_bytes": 40_000_000,
+        "label": "Sherpa offline Brazilian Portuguese male voice — Faber (pt-BR, ~64 MB)",
+    },
+}
+
+SHERPA_NAMED_VOICES = {
+    "pt_pt_dii": SHERPA_PIPER_VOICES["pt-pt"],
+    "pt_br_dii": SHERPA_PIPER_VOICES["pt-br"],
+    "pt_pt_tugao": SHERPA_MALE_PIPER_VOICES["pt-pt"],
+    "pt_br_faber": SHERPA_MALE_PIPER_VOICES["pt-br"],
+    "pt_pt_miro": {
+        "url": "https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/vits-piper-pt_PT-miro-high.tar.bz2",
+        "min_bytes": 40_000_000,
+        "label": "Sherpa offline European Portuguese male voice — Miro (pt-PT, ~95 MB)",
+    },
+    "pt_br_miro": {
+        "url": "https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/vits-piper-pt_BR-miro-high.tar.bz2",
+        "min_bytes": 40_000_000,
+        "label": "Sherpa offline Brazilian Portuguese male voice — Miro (pt-BR, ~95 MB)",
     },
 }
 SHERPA_SUPPORTED_LANGUAGES = frozenset({"zh", "en", *SHERPA_PIPER_VOICES.keys()})
@@ -138,12 +173,23 @@ def _normalize_sherpa_lang(language: str | None) -> str:
     return full.split("-")[0]
 
 
-def _ensure_sherpa_tts_bundle_for_language(language: str | None = None) -> Path:
-    """Resolve and download the offline Sherpa neural voice pack for `language`."""
+def _resolve_sherpa_voice_spec(language: str | None, voice: str | None = None) -> dict | None:
+    """Resolve the offline Piper bundle spec for a non-zh/en language and voice choice."""
+    lang = _normalize_sherpa_lang(language)
+    choice = (voice or getattr(settings, "tts_sherpa_voice", "female") or "female").strip().lower()
+    if lang.startswith("pt") and choice in SHERPA_NAMED_VOICES:
+        return SHERPA_NAMED_VOICES[choice]
+    if choice == "male" and lang in SHERPA_MALE_PIPER_VOICES:
+        return SHERPA_MALE_PIPER_VOICES[lang]
+    return SHERPA_PIPER_VOICES.get(lang)
+
+
+def _ensure_sherpa_tts_bundle_for_language(language: str | None = None, voice: str | None = None) -> Path:
+    """Resolve and download the offline Sherpa neural voice pack for `language` and `voice`."""
     lang = _normalize_sherpa_lang(language)
     if not lang or lang in {"zh", "en"}:
         return _ensure_sherpa_tts_bundle()
-    spec = SHERPA_PIPER_VOICES.get(lang)
+    spec = _resolve_sherpa_voice_spec(language, voice)
     if not spec:
         raise TTSUnavailable(
             f"No offline Sherpa neural voice pack is available for language '{lang}'."
@@ -554,7 +600,7 @@ class TTSManager:
             return await asyncio.to_thread(self._synthesize_sapi_sync, text)
         return await asyncio.to_thread(self._synthesize_sapi_sync, text, language)
 
-    async def _synthesize_sherpa(self, text, language=None):
+    async def _synthesize_sherpa(self, text, voice=None, language=None):
         """Fully offline neural synthesis via sherpa-onnx (melo zh/en + Piper multi-language)."""
         lang = _normalize_sherpa_lang(language)
         if lang and lang not in SHERPA_SUPPORTED_LANGUAGES:
@@ -568,7 +614,13 @@ class TTSManager:
             raise TTSUnavailable("soundfile/numpy are required for Sherpa TTS") from e
 
         def _run_sync():
-            root = _ensure_sherpa_tts_bundle_for_language(language)
+            if voice:
+                try:
+                    root = _ensure_sherpa_tts_bundle_for_language(language, voice)
+                except TypeError:
+                    root = _ensure_sherpa_tts_bundle_for_language(language)
+            else:
+                root = _ensure_sherpa_tts_bundle_for_language(language)
             key = str(root.resolve())
             tts = _SHERPA_TTS_CACHE.get(key)
             if tts is None:
