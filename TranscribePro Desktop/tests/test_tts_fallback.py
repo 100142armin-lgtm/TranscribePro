@@ -133,7 +133,7 @@ def test_resolve_chain_shape_per_engine():
 
 
 def test_chain_handles_different_signatures():
-    """edge and openai take a `voice` arg; sherpa and sapi do not. The
+    """edge, openai, and sherpa take a `voice` arg; sapi does not. The
     fallback loop must introspect each function's signature so the same
     loop can call either shape without hard-coding."""
     edge_params = inspect.signature(TTSManager._synthesize_edge).parameters
@@ -142,5 +142,5 @@ def test_chain_handles_different_signatures():
     sapi_params = inspect.signature(TTSManager._synthesize_sapi).parameters
     assert "voice" in edge_params
     assert "voice" in openai_params
-    assert "voice" not in sherpa_params
+    assert "voice" in sherpa_params
     assert "voice" not in sapi_params
